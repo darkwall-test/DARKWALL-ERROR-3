@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: darkwall-security-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: BOT_OWNER_ID
+        sync: false
+      - key: BOT_INVITE_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: PAYMENT_UPI_ID
+        sync: false
+      - key: PAYMENT_PAYPAL
+        sync: false

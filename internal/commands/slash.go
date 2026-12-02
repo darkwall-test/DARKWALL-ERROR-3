@@ -1,0 +1,982 @@
+package commands
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"darkwall-security-bot/internal/config"
+	"darkwall-security-bot/internal/database"
+	"darkwall-security-bot/internal/security"
+	"darkwall-security-bot/internal/ui"
+
+	"github.com/bwmarrin/discordgo"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func SlashDefinitions() []*discordgo.ApplicationCommand {
+	adminPerm := int64(discordgo.PermissionAdministrator)
+	modPerm := int64(discordgo.PermissionModerateMembers)
+
+	return []*discordgo.ApplicationCommand{
+		{Name: "plans", Description: "View DARKWALL BOT ONLY & BOT + AI pricing and payment details"},
+		{
+			Name:                     "redeem",
+			Description:              "Activate DARKWALL on this server with a commercial license key",
+			DefaultMemberPermissions: &adminPerm,
+			Options: []*discordgo.ApplicationCommandOption{
+				{Type: discordgo.ApplicationCommandOptionString, Name: "key", Description: "Your DARKWALL License Key", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "apikey", Description: "Optional Groq/Gemini API Key", Required: false},
+			},
+		},
+		{
+			Name:                     "setapikey",
+			Description:              "Set or update Groq/Gemini API key for AI Abuse Moderation",
+			DefaultMemberPermissions: &adminPerm,
+			Options: []*discordgo.ApplicationCommandOption{
+				{Type: discordgo.ApplicationCommandOptionString, Name: "apikey", Description: "Groq (gsk_...) or Gemini (AIza...) API Key", Required: true},
+			},
+		},
+		{
+			Name:                     "createpassword",
+			Description:              "Create or update the sealed bcrypt password for DARKWALL settings",
+			DefaultMemberPermissions: &adminPerm,
+		},
+		{
+			Name:                     "reset",
+			Description:              "Reset server password and DARKWALL settings (Server Owner only)",
+			DefaultMemberPermissions: &adminPerm,
+		},
+		{
+			Name:                     "security",
+			Description:              "Open Obsidian Aegis • Security Center (11 Protections + 46 Anti-Nuke Modules)",
+			DefaultMemberPermissions: &adminPerm,
+		},
+		{
+			Name:        "security_status",
+			Description: "View live armed security shields and active plan status",
+		},
+		{
+			Name:                     "setup",
+			Description:              "Open Server Setup (Welcome, Goodbye, Invite Tracking, AFK, Temp VCs, Logs & Tickets)",
+			DefaultMemberPermissions: &adminPerm,
+		},
+		{
+			Name:                     "ban",
+			Description:              "Ban a member (Protected by Hierarchy Shield)",
+			DefaultMemberPermissions: &modPerm,
+			Options: []*discordgo.ApplicationCommandOption{
+				{Type: discordgo.ApplicationCommandOptionUser, Name: "user", Description: "Member to ban", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "reason", Description: "Reason for ban", Required: false},
+			},
+		},
+		{
+			Name:                     "kick",
+			Description:              "Kick a member (Protected by Hierarchy Shield)",
+			DefaultMemberPermissions: &modPerm,
+			Options: []*discordgo.ApplicationCommandOption{
+				{Type: discordgo.ApplicationCommandOptionUser, Name: "user", Description: "Member to kick", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "reason", Description: "Reason for kick", Required: false},
+			},
+		},
+		{
+			Name:                     "timeout",
+			Description:              "Timeout a member (Protected by Hierarchy Shield)",
+			DefaultMemberPermissions: &modPerm,
+			Options: []*discordgo.ApplicationCommandOption{
+				{Type: discordgo.ApplicationCommandOptionUser, Name: "user", Description: "Member to timeout", Required: true},
+				{Type: discordgo.ApplicationCommandOptionInteger, Name: "minutes", Description: "Duration in minutes", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "reason", Description: "Reason", Required: false},
+			},
+		},
+	}
+}
+
+func HandleInteraction(s *discordgo.Session, i *discordgo.InteractionCreate, store *database.Store, sec *security.Engine, cfg *config.Config) {
+	switch i.Type {
+	case discordgo.InteractionApplicationCommand:
+		handleSlashCommand(s, i, store, sec, cfg)
+	case discordgo.InteractionModalSubmit:
+		handleModalSubmit(s, i, store, sec, cfg.BotOwnerID)
+	case discordgo.InteractionMessageComponent:
+		handleComponent(s, i, store, sec, cfg)
+	}
+}
+
+func respondV2(s *discordgo.Session, i *discordgo.InteractionCreate, isUpdate bool, ephemeral bool, comps []interface{}) {
+	respType := 4
+	if isUpdate {
+		respType = 7
+	}
+	_ = ui.SendV2Interaction(i.ID, i.Token, respType, ephemeral, comps)
+}
+
+func getUserID(i *discordgo.InteractionCreate) string {
+	if i.Member != nil && i.Member.User != nil {
+		return i.Member.User.ID
+	}
+	if i.User != nil {
+		return i.User.ID
+	}
+	return ""
+}
+
+func handleSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate, store *database.Store, sec *security.Engine, cfg *config.Config) {
+	userID := getUserID(i)
+	data := i.ApplicationCommandData()
+
+	if data.Name == "plans" {
+		respondV2(s, i, false, true, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID))
+		return
+	}
+
+	if i.GuildID == "" {
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Server Required", "Run this command inside your Discord server, or use `/plans` here to view pricing.", ui.ColorGraphite))
+		return
+	}
+
+	if data.Name == "redeem" {
+		key := data.Options[0].StringValue()
+		apiKey := ""
+		if len(data.Options) > 1 {
+			apiKey = data.Options[1].StringValue()
+		}
+		plan, err := store.RedeemLicense(key, i.GuildID, userID, apiKey)
+		if err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" License Activation Failed", err.Error(), ui.ColorAlertRed))
+			return
+		}
+		planTitle := "BOT ONLY"
+		if plan == "ai" {
+			planTitle = "BOT + AI"
+		}
+		desc := fmt.Sprintf("**Plan Unlocked:** `%s`\n\nNext step: Run `/createpassword` to seal your server settings, then `/security` to arm your shields!", planTitle)
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" DARKWALL Activated!", desc, ui.ColorEmerald))
+		return
+	}
+
+	guild, _ := s.State.Guild(i.GuildID)
+	guildName := "This Server"
+	guildOwner := ""
+	if guild != nil {
+		guildName = guild.Name
+		guildOwner = guild.OwnerID
+	}
+	licensed, planTier := store.IsGuildLicensed(i.GuildID, guildOwner, cfg.BotOwnerID)
+	if !licensed {
+		respondV2(s, i, false, true, ui.BuildLockedV2(guildName, cfg.BotOwnerID, store.Global.SupportInvite))
+		return
+	}
+
+	switch data.Name {
+	case "setapikey":
+		if planTier == "basic" {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_ai")+" AI Mode Locked (Paid Feature)", "Your server is on the **BOT ONLY** plan. Contact Developer **Error** to upgrade to **BOT + AI**.", ui.ColorGraphite))
+			return
+		}
+		g := store.GetGuild(i.GuildID)
+		g.CustomAIAPIKey = strings.TrimSpace(data.Options[0].StringValue())
+		store.SaveGuild(g)
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_ai")+" AI API Key Saved", "Your dedicated Groq/Gemini API key is now active.", ui.ColorEmerald))
+
+	case "reset":
+		if userID != guildOwner && userID != cfg.BotOwnerID {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Owner Only", "Only the Server Owner can run `/reset`.", ui.ColorAlertRed))
+			return
+		}
+		g := store.GetGuild(i.GuildID)
+		g.PasswordHash = ""
+		g.FailedAttempts = 0
+		store.SaveGuild(g)
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Server Password Reset", "Server password cleared. Run `/createpassword` to set a new sealed password.", ui.ColorEmerald))
+
+	case "createpassword":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID: "modal_create_password",
+				Title:    "DARKWALL • Create Security Password",
+				Components: []discordgo.MessageComponent{
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "pw_new", Label: "New Password", Placeholder: "Enter a secure password", Style: discordgo.TextInputShort, MinLength: 4, MaxLength: 100, Required: true}}},
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "pw_confirm", Label: "Confirm Password", Placeholder: "Re-enter the password", Style: discordgo.TextInputShort, MinLength: 4, MaxLength: 100, Required: true}}},
+				},
+			},
+		})
+
+	case "security":
+		g := store.GetGuild(i.GuildID)
+		if g.PasswordHash == "" && userID != cfg.BotOwnerID {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" No Password Set", "You haven't set a password yet. Please use `/createpassword` to create one first.", ui.ColorGraphite))
+			return
+		}
+		if !store.IsUnlocked(i.GuildID, userID, cfg.BotOwnerID) {
+			promptUnlockModal(s, i, "security")
+			return
+		}
+		respondV2(s, i, false, true, ui.BuildSecurityCenterV2(g, planTier))
+
+	case "setup":
+		g := store.GetGuild(i.GuildID)
+		if g.PasswordHash == "" && userID != cfg.BotOwnerID {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" No Password Set", "You haven't set a password yet. Please use `/createpassword` to create one first.", ui.ColorGraphite))
+			return
+		}
+		if !store.IsUnlocked(i.GuildID, userID, cfg.BotOwnerID) {
+			promptUnlockModal(s, i, "setup")
+			return
+		}
+		respondV2(s, i, false, true, ui.BuildSetupV2(g))
+
+	case "security_status":
+		g := store.GetGuild(i.GuildID)
+		st := func(on bool) string {
+			if on {
+				return ui.E("dw_dot") + " **Enabled**"
+			}
+			return ui.E("dw_off") + " Disabled"
+		}
+		desc := fmt.Sprintf("Current status of all security features:\n\n"+
+			"%s **Bad Words Protection:** %s (%d words)\n"+
+			"%s **Bot Protection:** %s (%d allowed)\n"+
+			"%s **URL Protection:** %s (%d channels)\n"+
+			"%s **Attachment Protection:** %s (%d channels)\n"+
+			"%s **Spam Protection:** %s\n"+
+			"%s **Webhook Protection:** %s\n"+
+			"%s **Invite Protection:** %s\n"+
+			"%s **Raiding Protection:** %s\n"+
+			"%s **Anti-Nuke • Sentinel:** %s (46 modules)\n"+
+			"%s **Hierarchy Shield:** %s\n"+
+			"%s **Server Verification:** %s\n\n*Use `/security` to configure these features.*",
+			ui.E("dw_block"), st(g.SecBadWords), len(g.BadWordsList),
+			ui.E("dw_bot"), st(g.SecBotProtection), len(g.AllowedBots),
+			ui.E("dw_link"), st(g.SecURLProtection), len(g.AllowedURLChannels),
+			ui.E("dw_logs"), st(g.SecAttachmentProtection), len(g.AllowedAttachChannels),
+			ui.E("dw_clock"), st(g.SecSpamProtection),
+			ui.E("dw_shield"), st(g.SecWebhookProtection),
+			ui.E("dw_block"), st(g.SecInviteProtection),
+			ui.E("dw_dot"), st(g.SecRaidProtection),
+			ui.E("dw_shield"), st(g.SecAntiNuke),
+			ui.E("dw_crown"), st(g.SecHierarchyShield),
+			ui.E("dw_shield"), st(g.SecVerification),
+		)
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Security Status", desc, ui.ColorGraphite))
+
+	case "ban":
+		g := store.GetGuild(i.GuildID)
+		if g.HierarchyPaused {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Commands Paused", "Moderation commands are currently paused by the Server Owner.", ui.ColorGraphite))
+			return
+		}
+		ok, msg := sec.CheckHierarchyLimit(s, i.GuildID, userID, "ban")
+		if !ok {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Blocked", msg, ui.ColorAlertRed))
+			return
+		}
+		target := data.Options[0].UserValue(s)
+		reason := "Banned via DARKWALL"
+		if len(data.Options) > 1 {
+			reason = data.Options[1].StringValue()
+		}
+		if err := s.GuildBanCreateWithReason(i.GuildID, target.ID, reason, 1); err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Error", err.Error(), ui.ColorAlertRed))
+		} else {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Member Banned", fmt.Sprintf("Banned <@%s> (`%s`).", target.ID, reason), ui.ColorEmerald))
+		}
+
+	case "kick":
+		g := store.GetGuild(i.GuildID)
+		if g.HierarchyPaused {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Commands Paused", "Moderation commands are currently paused by the Server Owner.", ui.ColorGraphite))
+			return
+		}
+		ok, msg := sec.CheckHierarchyLimit(s, i.GuildID, userID, "kick")
+		if !ok {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Blocked", msg, ui.ColorAlertRed))
+			return
+		}
+		target := data.Options[0].UserValue(s)
+		reason := "Kicked via DARKWALL"
+		if len(data.Options) > 1 {
+			reason = data.Options[1].StringValue()
+		}
+		if err := s.GuildMemberDeleteWithReason(i.GuildID, target.ID, reason); err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Error", err.Error(), ui.ColorAlertRed))
+		} else {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Member Kicked", fmt.Sprintf("Kicked <@%s> (`%s`).", target.ID, reason), ui.ColorEmerald))
+		}
+
+	case "timeout":
+		g := store.GetGuild(i.GuildID)
+		if g.HierarchyPaused {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Commands Paused", "Moderation commands are currently paused by the Server Owner.", ui.ColorGraphite))
+			return
+		}
+		ok, msg := sec.CheckHierarchyLimit(s, i.GuildID, userID, "timeout")
+		if !ok {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Blocked", msg, ui.ColorAlertRed))
+			return
+		}
+		target := data.Options[0].UserValue(s)
+		mins := data.Options[1].IntValue()
+		until := time.Now().Add(time.Duration(mins) * time.Minute)
+		if err := s.GuildMemberTimeout(i.GuildID, target.ID, &until); err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Error", err.Error(), ui.ColorAlertRed))
+		} else {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Member Timed Out", fmt.Sprintf("Timed out <@%s> for `%d` minutes.", target.ID, mins), ui.ColorEmerald))
+		}
+	}
+}
+
+func promptUnlockModal(s *discordgo.Session, i *discordgo.InteractionCreate, targetPanel string) {
+	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseModal,
+		Data: &discordgo.InteractionResponseData{
+			CustomID: "modal_unlock_" + targetPanel,
+			Title:    "Enter Password",
+			Components: []discordgo.MessageComponent{
+				discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "pw_input", Label: "Password", Placeholder: "Enter the server password", Style: discordgo.TextInputShort, Required: true}}},
+			},
+		},
+	})
+}
+
+func handleModalSubmit(s *discordgo.Session, i *discordgo.InteractionCreate, store *database.Store, sec *security.Engine, ownerID string) {
+	cid := i.ModalSubmitData().CustomID
+	g := store.GetGuild(i.GuildID)
+	userID := getUserID(i)
+
+	guild, _ := s.State.Guild(i.GuildID)
+	guildOwner := ""
+	if guild != nil {
+		guildOwner = guild.OwnerID
+	}
+	_, planTier := store.IsGuildLicensed(i.GuildID, guildOwner, ownerID)
+
+	if cid == "modal_create_password" {
+		pw1 := i.ModalSubmitData().Components[0].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value
+		pw2 := i.ModalSubmitData().Components[1].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value
+		if pw1 != pw2 {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Password Mismatch", "Both password fields must match.", ui.ColorAlertRed))
+			return
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(pw1), bcrypt.DefaultCost)
+		if err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Error", err.Error(), ui.ColorAlertRed))
+			return
+		}
+		g.PasswordHash = string(hash)
+		g.FailedAttempts = 0
+		store.SaveGuild(g)
+		store.GrantUnlock(i.GuildID, userID, 15*time.Minute)
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Password Created Successfully", "The server password has been set. From now on everyone — you included — must enter it every time they change the bot's settings.", ui.ColorEmerald))
+		return
+	}
+
+	if strings.HasPrefix(cid, "modal_unlock_") {
+		if time.Now().Before(g.LockoutUntil) {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Security Lockout Active", fmt.Sprintf("Try again <t:%d:R>.", g.LockoutUntil.Unix()), ui.ColorAlertRed))
+			return
+		}
+		pwInput := i.ModalSubmitData().Components[0].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value
+		if err := bcrypt.CompareHashAndPassword([]byte(g.PasswordHash), []byte(pwInput)); err != nil {
+			g.FailedAttempts++
+			if g.FailedAttempts >= 5 {
+				g.LockoutUntil = time.Now().Add(10 * time.Minute)
+				g.FailedAttempts = 0
+				if guild != nil {
+					if dm, err := s.UserChannelCreate(guild.OwnerID); err == nil {
+						_, _ = ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildStatusCardV2(ui.E("dw_block")+" Password Lockout Alert", fmt.Sprintf("5 failed password attempts in **%s** by <@%s>. Locked for 10 minutes.", guild.Name, userID), ui.ColorAlertRed))
+					}
+				}
+			}
+			store.SaveGuild(g)
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Invalid Password", "Access denied.", ui.ColorAlertRed))
+			return
+		}
+		g.FailedAttempts = 0
+		store.SaveGuild(g)
+		store.GrantUnlock(i.GuildID, userID, 15*time.Minute)
+		if strings.HasSuffix(cid, "security") {
+			respondV2(s, i, false, true, ui.BuildSecurityCenterV2(g, planTier))
+		} else {
+			respondV2(s, i, false, true, ui.BuildSetupV2(g))
+		}
+		return
+	}
+
+	val := strings.TrimSpace(i.ModalSubmitData().Components[0].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value)
+
+	if strings.HasPrefix(cid, "modal_set_limit_") {
+		action := strings.TrimPrefix(cid, "modal_set_limit_")
+		if n, err := strconv.Atoi(val); err == nil && n >= 1 && n <= 100 {
+			switch action {
+			case "ban":
+				g.DailyBanLimit = n
+			case "kick":
+				g.DailyKickLimit = n
+			case "timeout":
+				g.DailyTimeoutLimit = n
+			}
+			store.SaveGuild(g)
+		}
+		respondV2(s, i, false, true, ui.BuildSecurityModuleDetailV2(g, "hierarchy", planTier))
+		return
+	}
+
+	switch cid {
+	case "modal_add_badword":
+		if val != "" {
+			g.BadWordsList = append(g.BadWordsList, val)
+			store.SaveGuild(g)
+		}
+		respondV2(s, i, false, true, ui.BuildSecurityModuleDetailV2(g, "badwords", planTier))
+	case "modal_add_bot":
+		if val != "" {
+			g.AllowedBots = append(g.AllowedBots, val)
+			store.SaveGuild(g)
+		}
+		respondV2(s, i, false, true, ui.BuildSecurityModuleDetailV2(g, "bot", planTier))
+	case "modal_add_webhook":
+		if val != "" {
+			g.AllowedWebhooks = append(g.AllowedWebhooks, val)
+			store.SaveGuild(g)
+		}
+		respondV2(s, i, false, true, ui.BuildSecurityModuleDetailV2(g, "webhook", planTier))
+	case "modal_set_invite":
+		g.OfficialInvite = val
+		store.SaveGuild(g)
+		respondV2(s, i, false, true, ui.BuildSecurityModuleDetailV2(g, "invite", planTier))
+	case "modal_setup_nick":
+		g.NickPrefix = val
+		if len(i.ModalSubmitData().Components) > 1 {
+			g.NickSuffix = strings.TrimSpace(i.ModalSubmitData().Components[1].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value)
+		}
+		store.SaveGuild(g)
+		respondV2(s, i, false, true, ui.BuildSetupSubPageV2(g, "nick"))
+	case "modal_setup_welcome":
+		if val != "" {
+			g.WelcomeMessage = val
+		}
+		if len(i.ModalSubmitData().Components) > 1 {
+			g.WelcomeImage = strings.TrimSpace(i.ModalSubmitData().Components[1].(*discordgo.ActionsRow).Components[0].(*discordgo.TextInput).Value)
+		}
+		store.SaveGuild(g)
+		respondV2(s, i, false, true, ui.BuildSetupSubPageV2(g, "welcome"))
+	}
+}
+
+func handleComponent(s *discordgo.Session, i *discordgo.InteractionCreate, store *database.Store, sec *security.Engine, cfg *config.Config) {
+	cid := i.MessageComponentData().CustomID
+	userID := getUserID(i)
+
+	if cid == "help_menu_select" {
+		vals := i.MessageComponentData().Values
+		if len(vals) > 0 {
+			respondV2(s, i, true, false, ui.BuildHelpV2(vals[0], cfg.BotOwnerID, store.Global.SupportInvite, store.Global.BotInvite))
+		}
+		return
+	}
+
+	if cid == "help_close_btn" {
+		_ = s.ChannelMessageDelete(i.ChannelID, i.Message.ID)
+		return
+	}
+
+	if strings.HasPrefix(cid, "raid_verify_") {
+		targetGuildID := strings.TrimPrefix(cid, "raid_verify_")
+		_ = s.GuildMemberMute(targetGuildID, userID, false)
+		respondV2(s, i, true, false, ui.BuildStatusCardV2(ui.E("dw_shield")+" Verification Passed", "Your quarantine mute has been lifted.", ui.ColorEmerald))
+		return
+	}
+
+	if cid == "verify_member_btn" {
+		if i.GuildID == "" {
+			return
+		}
+		g := store.GetGuild(i.GuildID)
+		if g.VerifiedRole == "" {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Not Configured", "Verified role has not been set by an admin yet.", ui.ColorAlertRed))
+			return
+		}
+		if err := s.GuildMemberRoleAdd(i.GuildID, userID, g.VerifiedRole); err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Verification Failed", "Move DARKWALL's role above the Verified role in Server Settings.", ui.ColorAlertRed))
+		} else {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Verified", "You now have full access to the server.", ui.ColorEmerald))
+		}
+		return
+	}
+
+	// Ticket Open Button (with One-Per-User check, Staff Role Access, and Close Ticket Button)
+	if cid == "ticket_open_btn" {
+		if i.GuildID == "" {
+			return
+		}
+		g := store.GetGuild(i.GuildID)
+		if g.TicketOnePerUser {
+			if existingCh := sec.GetOpenTicket(i.GuildID, userID); existingCh != "" {
+				if _, err := s.Channel(existingCh); err == nil {
+					respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Ticket Already Open", fmt.Sprintf("You already have an active ticket: <#%s>", existingCh), ui.ColorGraphite))
+					return
+				}
+				sec.ClearTicketByChannel(existingCh)
+			}
+		}
+
+		suffix := userID
+		if len(userID) > 4 {
+			suffix = userID[len(userID)-4:]
+		}
+		overwrites := []*discordgo.PermissionOverwrite{
+			{ID: i.GuildID, Type: discordgo.PermissionOverwriteTypeRole, Deny: discordgo.PermissionViewChannel},
+			{ID: userID, Type: discordgo.PermissionOverwriteTypeMember, Allow: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionAttachFiles},
+			{ID: s.State.User.ID, Type: discordgo.PermissionOverwriteTypeMember, Allow: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionManageChannels},
+		}
+		if g.TicketStaffRole != "" {
+			overwrites = append(overwrites, &discordgo.PermissionOverwrite{
+				ID:    g.TicketStaffRole,
+				Type:  discordgo.PermissionOverwriteTypeRole,
+				Allow: discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionAttachFiles,
+			})
+		}
+
+		ch, err := s.GuildChannelCreateComplex(i.GuildID, discordgo.GuildChannelCreateData{
+			Name:                 "ticket-" + suffix,
+			Type:                 discordgo.ChannelTypeGuildText,
+			ParentID:             g.TicketCategory,
+			PermissionOverwrites: overwrites,
+		})
+		if err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Ticket Failed", "Could not create ticket channel: "+err.Error(), ui.ColorAlertRed))
+			return
+		}
+
+		sec.SetOpenTicket(i.GuildID, userID, ch.ID)
+		staffPing := ""
+		if g.TicketStaffRole != "" {
+			staffPing = fmt.Sprintf(" | <@&%s>", g.TicketStaffRole)
+		}
+		_, _ = ui.SendV2ChannelMessage(s.Token, ch.ID, []interface{}{
+			ui.Container(ui.ColorGraphite,
+				ui.Text(ui.HeaderLine("SUPPORT")),
+				ui.Text(fmt.Sprintf("## %s Private Support Ticket\nWelcome <@%s>%s\nDescribe your issue, order, or report below. Staff will assist you shortly.", ui.E("dw_database"), userID, staffPing)),
+				ui.Sep(true),
+				ui.Row(ui.Btn("Close Ticket", "ticket_close_btn", ui.BtnDanger, "dw_block")),
+			),
+		})
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Ticket Created", fmt.Sprintf("Your private ticket is ready: <#%s>", ch.ID), ui.ColorEmerald))
+		return
+	}
+
+	if cid == "ticket_close_btn" {
+		sec.ClearTicketByChannel(i.ChannelID)
+		respondV2(s, i, false, false, ui.BuildStatusCardV2(ui.E("dw_clock")+" Closing Ticket", fmt.Sprintf("Closed by <@%s>. Deleting channel in 5 seconds...", userID), ui.ColorGraphite))
+		go func(chID string) {
+			time.Sleep(5 * time.Second)
+			_, _ = s.ChannelDelete(chID)
+		}(i.ChannelID)
+		return
+	}
+
+	if i.GuildID == "" {
+		return
+	}
+	if !store.IsUnlocked(i.GuildID, userID, cfg.BotOwnerID) {
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Session Expired", "Run `/security` or `/setup` again.", ui.ColorGraphite))
+		return
+	}
+
+	guild, _ := s.State.Guild(i.GuildID)
+	guildOwner := ""
+	if guild != nil {
+		guildOwner = guild.OwnerID
+	}
+	_, planTier := store.IsGuildLicensed(i.GuildID, guildOwner, cfg.BotOwnerID)
+	g := store.GetGuild(i.GuildID)
+
+	if strings.HasPrefix(cid, "sec_open_") {
+		mod := strings.TrimPrefix(cid, "sec_open_")
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, mod, planTier))
+		return
+	}
+	if cid == "sec_back_main" {
+		respondV2(s, i, true, true, ui.BuildSecurityCenterV2(g, planTier))
+		return
+	}
+	if strings.HasPrefix(cid, "pen_open_") {
+		mod := strings.TrimPrefix(cid, "pen_open_")
+		respondV2(s, i, true, true, ui.BuildPenaltyPageV2(g, mod))
+		return
+	}
+	if strings.HasPrefix(cid, "setup_open_") {
+		sub := strings.TrimPrefix(cid, "setup_open_")
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, sub))
+		return
+	}
+	if cid == "setup_back_main" {
+		respondV2(s, i, true, true, ui.BuildSetupV2(g))
+		return
+	}
+
+	vals := i.MessageComponentData().Values
+	if len(vals) > 0 {
+		selected := vals[0]
+		if cid == "hierarchy_limit_select" {
+			_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+				Type: discordgo.InteractionResponseModal,
+				Data: &discordgo.InteractionResponseData{
+					CustomID: "modal_set_limit_" + selected,
+					Title:    "Set Daily " + strings.ToUpper(selected) + " Limit",
+					Components: []discordgo.MessageComponent{
+						discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "val", Label: "Daily limit per moderator (1-100)", Placeholder: "e.g. 5", Style: discordgo.TextInputShort, Required: true}}},
+					},
+				},
+			})
+			return
+		}
+
+		if strings.HasPrefix(cid, "pen_set_") {
+			mod := strings.TrimPrefix(cid, "pen_set_")
+			mins := 5
+			_, _ = fmt.Sscanf(selected, "%d", &mins)
+			switch mod {
+			case "badwords":
+				g.BadWordsTimeoutMin = mins
+			case "bot":
+				g.BotTimeoutMin = mins
+			case "url":
+				g.URLTimeoutMin = mins
+			case "attach":
+				g.AttachTimeoutMin = mins
+			case "spam":
+				g.SpamTimeoutMin = mins
+			case "webhook":
+				g.WebhookTimeoutMin = mins
+			}
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildPenaltyPageV2(g, mod))
+			return
+		}
+
+		switch cid {
+		case "mod_select_url_ch":
+			g.AllowedURLChannels = vals
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "url", planTier))
+			return
+		case "mod_select_attach_ch":
+			g.AllowedAttachChannels = vals
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "attach", planTier))
+			return
+		case "mod_select_invite_users":
+			g.AllowedInviteUsers = vals
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "invite", planTier))
+			return
+		case "mod_select_antinuke_users":
+			g.AntiNukeWhitelist = vals
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "antinuke", planTier))
+			return
+		case "mod_select_verify_role":
+			g.VerifiedRole = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "verify", planTier))
+			return
+		case "tune_raid_count":
+			_, _ = fmt.Sscanf(selected, "%d", &g.RaidJoinThreshold)
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "raid_tune", planTier))
+			return
+		case "tune_raid_age":
+			_, _ = fmt.Sscanf(selected, "%d", &g.RaidAccountAgeHr)
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "raid_tune", planTier))
+			return
+		case "rl_strictness_select":
+			g.RateLimitMode = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "ratelimit", planTier))
+			return
+		case "set_ch_welcome":
+			g.WelcomeChannel = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "welcome"))
+			return
+		case "set_ch_goodbye":
+			g.GoodbyeChannel = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "goodbye"))
+			return
+		case "set_ch_invites":
+			g.InviteTrackingChannel = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "invites"))
+			return
+		case "set_ch_afk":
+			g.AFKChannel = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "afk"))
+			return
+		case "set_ch_tempvc":
+			g.TempVCTrigger = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "tempvc"))
+			return
+		case "set_ch_all_logs":
+			g.BanLogChannel, g.RoleLogChannel, g.VCLogChannel, g.MsgLogChannel, g.ServerLogChannel = selected, selected, selected, selected, selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "logs"))
+			return
+		case "set_role_common":
+			g.CommonRole = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "commonrole"))
+			return
+		case "set_ch_ticket_cat":
+			g.TicketCategory = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "tickets"))
+			return
+		case "set_role_ticket_staff":
+			g.TicketStaffRole = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "tickets"))
+			return
+		case "set_role_admin":
+			g.AdminApprovalRole = selected
+			store.SaveGuild(g)
+			respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "adminrole"))
+			return
+		}
+	}
+
+	if strings.HasPrefix(cid, "mod_arm_") || strings.HasPrefix(cid, "mod_off_") {
+		isArm := strings.HasPrefix(cid, "mod_arm_")
+		mod := strings.TrimPrefix(strings.TrimPrefix(cid, "mod_arm_"), "mod_off_")
+		switch mod {
+		case "badwords":
+			g.SecBadWords = isArm
+		case "bot":
+			g.SecBotProtection = isArm
+		case "url":
+			g.SecURLProtection = isArm
+		case "attach":
+			g.SecAttachmentProtection = isArm
+		case "spam":
+			g.SecSpamProtection = isArm
+		case "webhook":
+			g.SecWebhookProtection = isArm
+		case "invite":
+			g.SecInviteProtection = isArm
+		case "raid":
+			g.SecRaidProtection = isArm
+		case "antinuke":
+			bypassed := userID == cfg.BotOwnerID || planTier == "owner"
+			for _, id := range store.Global.AntiNukeBypassGuilds {
+				if id == i.GuildID {
+					bypassed = true
+				}
+			}
+			if isArm && guild != nil && guild.MemberCount < 100 && !bypassed {
+				respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Member Threshold Required", "Sentinel Anti-Nuke requires **100+ members** (or an Anti-Nuke Pass from Developer **Error**).", ui.ColorGraphite))
+				return
+			}
+			g.SecAntiNuke = isArm
+		case "hierarchy":
+			g.SecHierarchyShield = isArm
+		case "verify":
+			g.SecVerification = isArm
+		}
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, mod, planTier))
+		return
+	}
+
+	switch cid {
+	case "mod_toggle_aimode":
+		if planTier == "basic" {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_ai")+" AI Mode — Paid Upgrade Required", "**AI Mode** is available exclusively on the **BOT + AI** plan. Contact Developer **Error** to upgrade!", ui.ColorGraphite))
+			return
+		}
+		if (planTier == "ai" || planTier == "friend") && g.CustomAIAPIKey == "" {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_ai")+" API Key Missing", "Please set your Groq/Gemini API key first using `/setapikey <key>`.", ui.ColorGraphite))
+			return
+		}
+		g.SecBadWordsAI = !g.SecBadWordsAI
+		if g.SecBadWordsAI {
+			g.SecBadWords = true
+		}
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "badwords", planTier))
+	case "mod_add_badword":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID:   "modal_add_badword",
+				Title:      "Block Bad Word",
+				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "val", Label: "Word or Phrase", Style: discordgo.TextInputShort, Required: true}}}},
+			},
+		})
+	case "mod_clear_badwords":
+		g.BadWordsList = nil
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "badwords", planTier))
+	case "mod_list_badwords":
+		words := "No blocked words configured."
+		if len(g.BadWordsList) > 0 {
+			words = "`" + strings.Join(g.BadWordsList, "`, `") + "`"
+		}
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_logs")+" Blocked Bad Words", words, ui.ColorGraphite))
+	case "mod_add_bot":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID:   "modal_add_bot",
+				Title:      "Allow Bot User ID",
+				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "val", Label: "Bot User ID", Placeholder: "Enter one Bot ID (e.g., 123456789)", Style: discordgo.TextInputShort, Required: true}}}},
+			},
+		})
+	case "mod_clear_bots":
+		g.AllowedBots = nil
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "bot", planTier))
+	case "mod_clear_url_ch":
+		g.AllowedURLChannels = nil
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "url", planTier))
+	case "mod_clear_attach_ch":
+		g.AllowedAttachChannels = nil
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "attach", planTier))
+	case "mod_add_webhook":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID:   "modal_add_webhook",
+				Title:      "Allow Webhook ID",
+				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "val", Label: "Webhook ID", Style: discordgo.TextInputShort, Required: true}}}},
+			},
+		})
+	case "mod_toggle_edit_invite":
+		g.InviteEditProtection = !g.InviteEditProtection
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "invite", planTier))
+	case "mod_set_invite":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID:   "modal_set_invite",
+				Title:      "Official Server Invite",
+				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "val", Label: "Permanent Invite URL", Style: discordgo.TextInputShort, Required: true}}}},
+			},
+		})
+	case "mod_open_raid_tune":
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "raid_tune", planTier))
+	case "mod_open_antinuke_modules":
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "antinuke_modules", planTier))
+	case "mod_toggle_hierarchy_pause":
+		g.HierarchyPaused = !g.HierarchyPaused
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "hierarchy", planTier))
+	case "mod_toggle_autostaff":
+		g.AutoVerifyStaff = !g.AutoVerifyStaff
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSecurityModuleDetailV2(g, "verify", planTier))
+	case "mod_post_verify_panel":
+		_, _ = ui.SendV2ChannelMessage(s.Token, i.ChannelID, []interface{}{
+			ui.Container(ui.ColorGraphite,
+				ui.Text(ui.HeaderLine("VERIFICATION")),
+				ui.Text(fmt.Sprintf("## %s Server Verification\nPress **Verify** below to confirm you are human and unlock the server.", ui.E("dw_shield"))),
+				ui.Sep(true),
+				ui.Row(ui.Btn("Verify", "verify_member_btn", ui.BtnSuccess, "dw_shield")),
+			),
+		})
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Verification Panel Posted", "Members can now click **Verify** in this channel.", ui.ColorEmerald))
+	case "sec_backup_1":
+		if err := sec.CreateBackup(s, i.GuildID, 1, "Manual Snapshot"); err != nil {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_block")+" Backup Failed", err.Error(), ui.ColorAlertRed))
+		} else {
+			respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_database")+" Backup Saved", "Roles, categories & channels saved to **Slot 1**.", ui.ColorEmerald))
+		}
+	case "setup_toggle_dragme":
+		g.DragMeEnabled = !g.DragMeEnabled
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupV2(g))
+	case "setup_toggle_mentiondm":
+		g.MentionDM = !g.MentionDM
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupV2(g))
+	case "setup_off_welcome":
+		g.WelcomeChannel = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "welcome"))
+	case "setup_off_goodbye":
+		g.GoodbyeChannel = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "goodbye"))
+	case "setup_off_invites":
+		g.InviteTrackingChannel = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "invites"))
+	case "setup_off_afk":
+		g.AFKChannel = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "afk"))
+	case "setup_off_tempvc":
+		g.TempVCTrigger = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "tempvc"))
+	case "setup_off_logs":
+		g.BanLogChannel, g.RoleLogChannel, g.VCLogChannel, g.MsgLogChannel, g.ServerLogChannel = "", "", "", "", ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "logs"))
+	case "setup_clear_nick":
+		g.NickPrefix, g.NickSuffix = "", ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "nick"))
+	case "setup_off_commonrole":
+		g.CommonRole = ""
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "commonrole"))
+	case "setup_toggle_ticket_one":
+		g.TicketOnePerUser = !g.TicketOnePerUser
+		store.SaveGuild(g)
+		respondV2(s, i, true, true, ui.BuildSetupSubPageV2(g, "tickets"))
+	case "setup_post_ticket_panel":
+		_, _ = ui.SendV2ChannelMessage(s.Token, i.ChannelID, []interface{}{
+			ui.Container(ui.ColorGraphite,
+				ui.Text(ui.HeaderLine("SUPPORT")),
+				ui.Text(fmt.Sprintf("## %s Support Tickets\nNeed help from staff? Press **Open Ticket** below to create a private support channel.", ui.E("dw_database"))),
+				ui.Sep(true),
+				ui.Row(ui.Btn("Open Ticket", "ticket_open_btn", ui.BtnSuccess, "dw_database")),
+			),
+		})
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_shield")+" Ticket Panel Posted", "Users can now open private support tickets in this channel.", ui.ColorEmerald))
+	case "setup_modal_welcome":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID: "modal_setup_welcome",
+				Title:    "Welcome Message & Banner",
+				Components: []discordgo.MessageComponent{
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "msg", Label: "Welcome Message ({member})", Placeholder: "Welcome {member}!", Style: discordgo.TextInputParagraph, Required: false}}},
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "img", Label: "Welcome Image/GIF URL (Optional)", Style: discordgo.TextInputShort, Required: false}}},
+				},
+			},
+		})
+	case "setup_modal_nick":
+		_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID: "modal_setup_nick",
+				Title:    "Nickname Prefix / Suffix",
+				Components: []discordgo.MessageComponent{
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "prefix", Label: "Nickname Prefix", Placeholder: "[DW]", Style: discordgo.TextInputShort, Required: false}}},
+					discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.TextInput{CustomID: "suffix", Label: "Nickname Suffix", Placeholder: "| VIP", Style: discordgo.TextInputShort, Required: false}}},
+				},
+			},
+		})
+	}
+}
