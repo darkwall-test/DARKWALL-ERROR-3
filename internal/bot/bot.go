@@ -97,7 +97,7 @@ func (b *DarkwallBot) registerHandlers() {
 		log.Printf("DARKWALL • SECURITY PRO V2 Online as %s | Developer: Error", r.User.String())
 	})
 
-	s.AddHandlerRaw(func(s *discordgo.Session, evt *discordgo.Event) {
+	s.AddHandler(func(s *discordgo.Session, evt *discordgo.Event) {
 		if evt != nil && evt.Type == "INTERACTION_CREATE" {
 			var raw json.RawMessage = evt.RawData
 			go commands.HandleRawInteraction(s, raw, b.Store, b.Sec, b.Cfg)
