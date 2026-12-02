@@ -142,7 +142,6 @@ func (b *DarkwallBot) registerHandlers() {
 			if b.Sec.InspectMessage(s, m) {
 				return
 			}
-			// Mention DM Feature
 			g := b.Store.GetGuild(m.GuildID)
 			if g.MentionDM && len(m.Mentions) > 0 {
 				link := fmt.Sprintf("https://discord.com/channels/%s/%s/%s", m.GuildID, m.ChannelID, m.ID)

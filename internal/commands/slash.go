@@ -507,7 +507,6 @@ func handleComponent(s *discordgo.Session, i *discordgo.InteractionCreate, store
 		return
 	}
 
-	// Ticket Open Button (with One-Per-User check, Staff Role Access, and Close Ticket Button)
 	if cid == "ticket_open_btn" {
 		if i.GuildID == "" {
 			return

@@ -51,7 +51,6 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		prefix = g.Prefix
 	}
 
-	// Direct DM Console (Works for Bot Owner AND Customers)
 	if isDM {
 		content := strings.TrimSpace(m.Content)
 		cmdLine := strings.TrimPrefix(content, "!")

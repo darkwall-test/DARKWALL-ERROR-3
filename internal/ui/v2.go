@@ -222,7 +222,6 @@ func SendV2Interaction(interactionID, interactionToken string, respType int, eph
 	return nil
 }
 
-// SendV2ChannelMessage posts a Components V2 message and returns the created message ID for optional auto-delete.
 func SendV2ChannelMessage(botToken, channelID string, components []interface{}) (string, error) {
 	body, _ := json.Marshal(V2Payload{
 		Flags:      FlagIsComponentsV2,

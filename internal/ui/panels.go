@@ -46,7 +46,6 @@ func BuildSecurityCenterV2(g *database.GuildConfig, planTier string) []interface
 	headerBlock := fmt.Sprintf("%s\n## %s Obsidian Aegis • Security Center\nSealed by the server password • checked on every action • Plan: `%s`\n**%d of 11 protections are on.**\nPress %s beside a protection to turn it on or off and change its settings (green = on).",
 		HeaderLine("SECURITY"), E("dw_shield"), strings.ToUpper(planTier), armed, E("dw_settings"))
 
-	// Total components: 1 Container + 1 Text + 1 Sep + 11*3 Sections (33) + 1 Row + 2 Buttons = 39 (<= 40 limit)
 	items := []interface{}{
 		Text(headerBlock),
 		Sep(true),
@@ -405,7 +404,6 @@ func BuildSetupV2(g *database.GuildConfig) []interface{} {
 	headerBlock := fmt.Sprintf("%s\n## %s Server Setup\nEverything the bot can do for this server.\nPress %s beside a feature to set it up or change it (green = set up).",
 		HeaderLine("SECURITY"), E("dw_settings"), E("dw_settings"))
 
-	// Total components: 1 Container + 1 Text + 1 Sep + 11*3 Sections (33) + 1 Row + 2 Buttons = 39 (<= 40 limit)
 	items := []interface{}{
 		Text(headerBlock),
 		Sep(true),

@@ -44,7 +44,6 @@ type V2Emoji struct {
 	Animated bool   `json:"animated,omitempty"`
 }
 
-// V2Icon returns nil if the custom application emoji is not synced yet so Discord never rejects invalid emoji strings.
 func V2Icon(name string) *V2Emoji {
 	raw := E(name)
 	if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
