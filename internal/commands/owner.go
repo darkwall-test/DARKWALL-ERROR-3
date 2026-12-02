@@ -25,19 +25,36 @@ func HandleOwnerPrefix(s *discordgo.Session, m *discordgo.MessageCreate, store *
 
 	switch cmd {
 	case "cleardm", "cdm":
+		if m.GuildID != "" {
+			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
+				ui.E("dw_shield")+" Use In Bot DM",
+				"Run `!cleardm` inside **DARKWALL's Direct Message** to clear bot messages from your DM.",
+				ui.ColorGraphite,
+			))
+			return true
+		}
 		msgs, err := s.ChannelMessages(m.ChannelID, 100, "", "", "")
 		if err != nil {
+			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
+				ui.E("dw_block")+" Clear DM Failed",
+				"Could not read DM history: "+err.Error(),
+				ui.ColorAlertRed,
+			))
 			return true
 		}
 		deleted := 0
 		for _, msg := range msgs {
-			if msg.Author != nil && msg.Author.ID == s.State.User.ID {
+			if msg.Author != nil && s.State.User != nil && msg.Author.ID == s.State.User.ID {
 				if err := s.ChannelMessageDelete(m.ChannelID, msg.ID); err == nil {
 					deleted++
 				}
 			}
 		}
-		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(ui.E("dw_shield")+" DM Cleared", fmt.Sprintf("Deleted `%d` bot messages from this DM.", deleted), ui.ColorEmerald))
+		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
+			ui.E("dw_shield")+" DM Cleared",
+			fmt.Sprintf("Cleared `%d` bot messages from this DM.", deleted),
+			ui.ColorEmerald,
+		))
 		return true
 
 	case "genkey":
