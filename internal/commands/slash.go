@@ -318,7 +318,10 @@ func handleSlashCommand(s *discordgo.Session, i *RawInteraction, store *database
 		return
 	}
 
-	guild, _ := s.State.Guild(i.GuildID)
+	guild, gErr := s.State.Guild(i.GuildID)
+	if gErr != nil || guild == nil {
+		guild, _ = s.Guild(i.GuildID)
+	}
 	guildName := "This Server"
 	guildOwner := ""
 	if guild != nil {
@@ -568,7 +571,10 @@ func handleModalSubmit(s *discordgo.Session, i *RawInteraction, store *database.
 		val = strings.TrimSpace(vals[0])
 	}
 
-	guild, _ := s.State.Guild(i.GuildID)
+	guild, gErr := s.State.Guild(i.GuildID)
+	if gErr != nil || guild == nil {
+		guild, _ = s.Guild(i.GuildID)
+	}
 	guildOwner := ""
 	if guild != nil {
 		guildOwner = guild.OwnerID
@@ -813,7 +819,10 @@ func handleComponent(s *discordgo.Session, i *RawInteraction, store *database.St
 		return
 	}
 
-	guild, _ := s.State.Guild(i.GuildID)
+	guild, gErr := s.State.Guild(i.GuildID)
+	if gErr != nil || guild == nil {
+		guild, _ = s.Guild(i.GuildID)
+	}
 	guildOwner := ""
 	if guild != nil {
 		guildOwner = guild.OwnerID

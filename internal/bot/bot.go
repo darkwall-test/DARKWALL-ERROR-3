@@ -97,11 +97,15 @@ func (b *DarkwallBot) registerHandlers() {
 		log.Printf("DARKWALL • SECURITY PRO V2 Online as %s | Developer: Error", r.User.String())
 	})
 
-	s.AddHandler(func(s *discordgo.Session, evt *discordgo.Event) {
-		if evt != nil && evt.Type == "INTERACTION_CREATE" {
-			var raw json.RawMessage = evt.RawData
-			go commands.HandleRawInteraction(s, raw, b.Store, b.Sec, b.Cfg)
+	s.AddHandler(func(s *discordgo.Session, ic *discordgo.InteractionCreate) {
+		if ic == nil || ic.Interaction == nil {
+			return
 		}
+		rawBytes, err := json.Marshal(ic.Interaction)
+		if err != nil {
+			return
+		}
+		go commands.HandleRawInteraction(s, rawBytes, b.Store, b.Sec, b.Cfg)
 	})
 
 	s.AddHandler(func(s *discordgo.Session, g *discordgo.GuildCreate) {

@@ -153,6 +153,7 @@ func NewStore(dbURL string) *Store {
 		} else {
 			s.Pool = pool
 			log.Println("[DB] Connected to PostgreSQL successfully")
+			s.EnsureSchema()
 			s.LoadGlobalConfig()
 		}
 	}
@@ -466,4 +467,24 @@ func (s *Store) GrantUnlock(guildID, userID string, duration time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.UnlockedSes[guildID+":"+userID] = time.Now().Add(duration)
+}
+
+func (s *Store) EnsureSchema() {
+	if s.Pool == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stmts := []string{
+		`ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_channel TEXT DEFAULT ''`,
+		`ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_msg_id TEXT DEFAULT ''`,
+		`ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_interval INT DEFAULT 60`,
+		`ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS announced_guilds JSONB DEFAULT '[]'::jsonb`,
+		`ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS status_presence TEXT DEFAULT 'dnd'`,
+	}
+	for _, q := range stmts {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			log.Printf("[DB MIGRATE WARNING] %v", err)
+		}
+	}
 }

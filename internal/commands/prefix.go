@@ -93,7 +93,10 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 
 	if !strings.HasPrefix(m.Content, prefix) {
 		if len(m.Mentions) > 0 && m.Mentions[0].ID == s.State.User.ID && len(strings.Fields(m.Content)) == 1 {
-			guild, _ := s.State.Guild(m.GuildID)
+			guild, err := s.State.Guild(m.GuildID)
+	if err != nil || guild == nil {
+		guild, _ = s.Guild(m.GuildID)
+	}
 			guildOwner := ""
 			if guild != nil {
 				guildOwner = guild.OwnerID
@@ -112,7 +115,10 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 	cmd := strings.ToLower(parts[0])
 	args := parts[1:]
 
-	guild, _ := s.State.Guild(m.GuildID)
+	guild, err := s.State.Guild(m.GuildID)
+	if err != nil || guild == nil {
+		guild, _ = s.Guild(m.GuildID)
+	}
 	guildName := "This Server"
 	guildOwner := ""
 	if guild != nil {
