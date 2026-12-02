@@ -81,7 +81,7 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 			}
 			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
 				ui.E("dw_crown")+" Developer Error • DM Command Console",
-				"**Owner Commands:**\n- `!genkey <days> <basic|ai>` • `!grantfriend <guild_id>`\n- `!grantowner <guild_id>` • `!revokekey <key|guild_id>`\n- `!setcfg <guild_id> <key> <val>` • `!status`\n- `!servers` • `!setavatar` • `!setbanner` • `!cleardm`",
+				"**Owner Commands:**\n- `!genkey <days> <basic|ai>` • `!grantfriend <guild_id>`\n- `!grantowner <guild_id>` • `!revokekey <key|guild_id>`\n- `!setcfg <guild_id> <key> <val>` • `!status`\n- `!servers` • `!leaveserver` • `!purgeguilds` • `!guildinfo`\n- `!setprefix` • `!setplan` • `!setname` • `!setavatar` • `!setbanner` • `!broadcast` • `!cleardm`",
 				ui.ColorGraphite,
 			))
 			return

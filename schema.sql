@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS guild_configs (
     vc_log_channel TEXT DEFAULT '',
     msg_log_channel TEXT DEFAULT '',
     server_log_channel TEXT DEFAULT '',
+    channel_status_channel TEXT DEFAULT '',
+    channel_status_msg_id TEXT DEFAULT '',
+    channel_status_interval INT DEFAULT 60,
     ticket_category TEXT DEFAULT '',
     ticket_staff_role TEXT DEFAULT '',
     ticket_one_per_user BOOLEAN DEFAULT TRUE,
@@ -125,6 +128,9 @@ ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS raid_join_threshold INT DEFAU
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS raid_account_age_hr INT DEFAULT 1;
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS hierarchy_paused BOOLEAN DEFAULT FALSE;
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS auto_verify_staff BOOLEAN DEFAULT TRUE;
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_channel TEXT DEFAULT '';
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_msg_id TEXT DEFAULT '';
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_interval INT DEFAULT 60;
 
 CREATE TABLE IF NOT EXISTS guild_backups (
     id SERIAL PRIMARY KEY,
@@ -135,7 +141,3 @@ CREATE TABLE IF NOT EXISTS guild_backups (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(guild_id, slot)
 );
-
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_channel TEXT DEFAULT '';
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_msg_id TEXT DEFAULT '';
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_interval INT DEFAULT 60;

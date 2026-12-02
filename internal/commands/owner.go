@@ -121,7 +121,6 @@ func HandleOwnerPrefix(s *discordgo.Session, m *discordgo.MessageCreate, store *
 		handleStatusCmd(s, m, store, args)
 		return true
 
-	// Full Bot Owner Editable Config Command (covers every setting, channel, role, limit, prefix, plan, and shield!)
 	case "setcfg", "editcfg", "cfg":
 		if len(args) < 3 {
 			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
@@ -327,7 +326,6 @@ func HandleOwnerPrefix(s *discordgo.Session, m *discordgo.MessageCreate, store *
 		}
 		return true
 
-	// Remove / Leave Server Commands (Single, Bulk, Unlicensed Purge, Small Guild Purge, Leave & Blacklist)
 	case "leaveserver", "removeserver", "rs", "leaveguild":
 		if len(args) == 0 {
 			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(

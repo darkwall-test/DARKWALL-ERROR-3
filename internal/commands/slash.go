@@ -383,7 +383,7 @@ func handleSlashCommand(s *discordgo.Session, i *RawInteraction, store *database
 		}
 		respondV2(s, i, cfg, false, true, ui.BuildSetupV2(g, cfg.DashboardURL))
 
-		case "channel_status":
+	case "channel_status":
 		g := store.GetGuild(i.GuildID)
 		action := strings.ToLower(i.OptionString("action"))
 		switch action {
@@ -1165,4 +1165,42 @@ func handleComponent(s *discordgo.Session, i *RawInteraction, store *database.St
 			{CustomID: "suffix", Label: "Nickname Suffix", Placeholder: "| VIP", Style: discordgo.TextInputShort, Required: false},
 		})
 	}
+}
+
+func BuildGuildStatusBoard(s *discordgo.Session, g *database.GuildConfig, planTier string) []interface{} {
+	guildName := "Server"
+	totalMems, onlineMems, voiceUsers, textChs, voiceChs, roleCnt := 0, 0, 0, 0, 0, 0
+	if guild, err := s.State.Guild(g.GuildID); err == nil && guild != nil {
+		guildName = guild.Name
+		totalMems = guild.MemberCount
+		voiceUsers = len(guild.VoiceStates)
+		roleCnt = len(guild.Roles)
+		for _, ch := range guild.Channels {
+			if ch.Type == discordgo.ChannelTypeGuildVoice || ch.Type == discordgo.ChannelTypeGuildStageVoice {
+				voiceChs++
+			} else if ch.Type == discordgo.ChannelTypeGuildText || ch.Type == discordgo.ChannelTypeGuildNews {
+				textChs++
+			}
+		}
+		for _, p := range guild.Presences {
+			if p.Status != discordgo.StatusOffline {
+				onlineMems++
+			}
+		}
+		if onlineMems == 0 && totalMems > 0 {
+			onlineMems = 1
+		}
+	}
+	flags := []bool{
+		g.SecBadWords, g.SecBotProtection, g.SecURLProtection, g.SecAttachmentProtection,
+		g.SecSpamProtection, g.SecWebhookProtection, g.SecInviteProtection, g.SecRaidProtection,
+		g.SecAntiNuke, g.SecHierarchyShield, g.SecVerification,
+	}
+	armed := 0
+	for _, f := range flags {
+		if f {
+			armed++
+		}
+	}
+	return ui.BuildChannelStatusBoardV2(guildName, totalMems, onlineMems, voiceUsers, textChs, voiceChs, roleCnt, armed, planTier, g.RateLimitMode, s.HeartbeatLatency().Milliseconds(), time.Now().Unix())
 }
