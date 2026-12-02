@@ -597,7 +597,8 @@ func BuildHelpV2(page, viewerID, ownerID, supportInvite, dashURL string) []inter
 	case "prefix2":
 		ownerBlock := ""
 		if isBotOwner {
-			ownerBlock = "\n\n**Bot Owner (`Error` — Server & Direct DM)**\n`!genkey <days> <basic|ai>` • `!grantfriend <guild_id>`\n`!grantowner <guild_id>` • `!revokekey <key|guild_id>`\n`!setcfg <guild_id> <key> <val>` • `!status`\n`!servers` • `!leaveserver` • `!purgeguilds` • `!guildinfo`\n`!setprefix` • `!setplan` • `!setname` • `!setavatar` • `!setbanner` • `!broadcast` • `!cleardm`"
+			ownerBlock = "\n\n**Bot Owner (`Error` — Server & Direct DM)**\n`!genkey <days> <basic|ai>` • `!grantfriend <guild_id>`\n`!grantowner <guild_id>` • `!revokekey <key|guild_id>`\n`!setcfg <guild_id> <key> <val>` • `!status`\n`!servers` • `!leaveserver` • `!purgeguilds` • `!guildinfo`
+`!setprefix` • `!setplan` • `!setname` • `!setavatar` • `!setbanner` • `!broadcast` • `!cleardm`"
 		}
 		body = fmt.Sprintf("## %sPrefix Commands • Server\nModeration and server info commands.\n\n**Moderation**\n`!clear` `!cl` — delete messages (`!clear 20`)\n`!serverlock` `!sl` — lock every channel\n`!unlock` `!ul` — lift the lockdown\n\n**Info**\n`!serverinfo` `!si` • `!userinfo` `!ui` • `!avatar` `!av` • `!admins` `!adm` • `!ping` `!p` • `!help` `!h`%s",
 			iconPrefix("dw_settings"), ownerBlock)
