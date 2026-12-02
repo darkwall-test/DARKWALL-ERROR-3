@@ -51,6 +51,7 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		prefix = g.Prefix
 	}
 
+	// Direct DM Console: Separate experience for Bot Owner vs Customers/Members!
 	if isDM {
 		content := strings.TrimSpace(m.Content)
 		cmdLine := strings.TrimPrefix(content, "!")
@@ -66,26 +67,23 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 				return
 			}
 			if cmd == "help" || cmd == "h" || cmd == "commands" {
-				_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildHelpV2("home", cfg.BotOwnerID, store.Global.SupportInvite, store.Global.BotInvite))
+				_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildHelpV2("home", m.Author.ID, cfg.BotOwnerID, store.Global.SupportInvite, cfg.DashboardURL))
 				return
 			}
 			if cmd == "plans" || cmd == "buy" {
-				_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID))
+				_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID, cfg.DashboardURL))
 				return
 			}
 			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildStatusCardV2(
-				ui.E("dw_crown")+" Developer Error • DM Console",
-				"**Available DM Commands:**\n◇ `!genkey <days> <basic|ai>`\n◇ `!grantfriend <guild_id> [days]`\n◇ `!grantowner <guild_id>`\n◇ `!revokekey <key|guild_id>`\n◇ `!servers` • `!status` • `!help` • `!plans`",
+				ui.E("dw_crown")+" Developer Error • DM Command Console",
+				"**Your Exclusive Owner Commands:**\n◇ `!genkey <days> <basic|ai>` — generate license key\n◇ `!grantfriend <guild_id> [days]` — grant friend BYOK pass\n◇ `!grantowner <guild_id>` — grant unrestricted owner tier\n◇ `!revokekey <key|guild_id>` — revoke license\n◇ `!servers` • `!status` • `!setavatar` • `!setbanner` • `!help` • `!plans`",
 				ui.ColorGraphite,
 			))
 			return
 		}
 
-		if cmd == "plans" || cmd == "buy" {
-			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID))
-			return
-		}
-		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildHelpV2("home", cfg.BotOwnerID, store.Global.SupportInvite, store.Global.BotInvite))
+		// Non-owner Customer / Member DM -> Separate Customer Portal (Never reveals owner commands!)
+		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildCustomerDMV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID, cfg.DashboardURL))
 		return
 	}
 
@@ -115,16 +113,25 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		return
 	}
 
+	// Owner-only commands silently ignored if run by anyone else (including other server owners)
 	if HandleOwnerPrefix(s, m, store, cfg.BotOwnerID, cmd, args) {
 		return
 	}
 
 	if cmd == "help" || cmd == "h" || cmd == "commands" {
-		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildHelpV2("home", cfg.BotOwnerID, store.Global.SupportInvite, store.Global.BotInvite))
+		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildHelpV2("home", m.Author.ID, cfg.BotOwnerID, store.Global.SupportInvite, cfg.DashboardURL))
 		return
 	}
 	if cmd == "plans" || cmd == "buy" {
-		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID))
+		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildPlansV2(cfg.PlanBasicPrice, cfg.PlanAIPrice, cfg.PaymentUPI, cfg.PaymentPayPal, cfg.BotOwnerID, cfg.DashboardURL))
+		return
+	}
+	if cmd == "dashboard" || cmd == "dash" {
+		if strings.TrimSpace(cfg.DashboardURL) != "" {
+			replyV2AutoDelete(s, m, ui.E("dw_crown")+" DARKWALL Web Dashboard", fmt.Sprintf("[Open Web Control Panel](%s)", cfg.DashboardURL), ui.ColorGraphite)
+		} else {
+			_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildDashboardComingSoonV2(cfg.BotOwnerID))
+		}
 		return
 	}
 
@@ -136,7 +143,7 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		guildOwner = guild.OwnerID
 	}
 	if licensed, _ := store.IsGuildLicensed(m.GuildID, guildOwner, cfg.BotOwnerID); !licensed {
-		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildLockedV2(guildName, cfg.BotOwnerID, store.Global.SupportInvite))
+		_, _ = ui.SendV2ChannelMessage(s.Token, m.ChannelID, ui.BuildLockedV2(guildName, cfg.BotOwnerID, store.Global.SupportInvite, cfg.DashboardURL))
 		return
 	}
 

@@ -9,7 +9,7 @@ services:
         sync: false
       - key: BOT_OWNER_ID
         sync: false
-      - key: BOT_INVITE_URL
+      - key: DASHBOARD_URL
         sync: false
       - key: DATABASE_URL
         sync: false

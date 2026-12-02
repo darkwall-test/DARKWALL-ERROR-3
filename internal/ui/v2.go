@@ -126,6 +126,14 @@ func LinkBtn(label, url, iconName string) map[string]interface{} {
 	return b
 }
 
+// DashboardBtn returns a live Link button if DASHBOARD_URL is configured, otherwise an interactive "Dashboard • Coming Soon" button!
+func DashboardBtn(dashURL string) map[string]interface{} {
+	if strings.TrimSpace(dashURL) != "" {
+		return LinkBtn("Web Dashboard", strings.TrimSpace(dashURL), "dw_crown")
+	}
+	return Btn("Dashboard • Coming Soon", "dashboard_coming_soon", BtnSecondary, "dw_crown")
+}
+
 func Row(components ...interface{}) map[string]interface{} {
 	return map[string]interface{}{
 		"type":       CompActionRow,
@@ -247,4 +255,30 @@ func SendV2ChannelMessage(botToken, channelID string, components []interface{}) 
 	}
 	_ = json.Unmarshal(b, &out)
 	return out.ID, nil
+}
+
+func SendV2InteractionModal(interactionID, interactionToken, customID, title string, components interface{}) error {
+	body, _ := json.Marshal(map[string]interface{}{
+		"type": 9, // InteractionResponseModal
+		"data": map[string]interface{}{
+			"custom_id":  customID,
+			"title":      title,
+			"components": components,
+		},
+	})
+	url := fmt.Sprintf("https://discord.com/api/v10/interactions/%s/%s/callback", interactionID, interactionToken)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("[MODAL HTTP ERROR] %v", err)
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		log.Printf("[MODAL API ERROR %d] %s", resp.StatusCode, string(b))
+		return fmt.Errorf("modal callback %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
 }

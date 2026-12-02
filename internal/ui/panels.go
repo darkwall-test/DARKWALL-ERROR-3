@@ -18,7 +18,7 @@ func HeaderLine(sub string) string {
 	return fmt.Sprintf("-# %s **DARKWALL • %s**", E("dw_shield"), strings.ToUpper(sub))
 }
 
-func BuildSecurityCenterV2(g *database.GuildConfig, planTier string) []interface{} {
+func BuildSecurityCenterV2(g *database.GuildConfig, planTier, dashURL string) []interface{} {
 	flags := []bool{
 		g.SecBadWords, g.SecBotProtection, g.SecURLProtection, g.SecAttachmentProtection,
 		g.SecSpamProtection, g.SecWebhookProtection, g.SecInviteProtection, g.SecRaidProtection,
@@ -43,7 +43,7 @@ func BuildSecurityCenterV2(g *database.GuildConfig, planTier string) []interface
 		aiState = "AI On"
 	}
 
-	headerBlock := fmt.Sprintf("%s\n## %s Obsidian Aegis • Security Center\nSealed by the server password • checked on every action • Plan: `%s`\n**%d of 11 protections are on.**\nPress %s beside a protection to turn it on or off and change its settings (green = on).",
+	headerBlock := fmt.Sprintf("%s\n## %s Obsidian Aegis • Security Center\nSealed by the server password • checked on every action • Plan: `%s`\n**%d of 11 protections are on.**\nPress %s beside a protection to configure (green = armed).",
 		HeaderLine("SECURITY"), E("dw_shield"), strings.ToUpper(planTier), armed, E("dw_settings"))
 
 	items := []interface{}{
@@ -61,8 +61,9 @@ func BuildSecurityCenterV2(g *database.GuildConfig, planTier string) []interface
 		Section(fmt.Sprintf("%s **Hierarchy Shield**\n%s", E("dw_crown"), stateLine(g.SecHierarchyShield, fmt.Sprintf("Ban %d • Kick %d/day", g.DailyBanLimit, g.DailyKickLimit))), GearBtn("sec_open_hierarchy", g.SecHierarchyShield)),
 		Section(fmt.Sprintf("%s **Server Verification**\n%s", E("dw_shield"), stateLine(g.SecVerification, "member verify gate")), GearBtn("sec_open_verify", g.SecVerification)),
 		Row(
-			Btn("Rate Limits • Always on • "+capFirst(g.RateLimitMode), "sec_open_ratelimit", BtnSuccess, "dw_clock"),
-			Btn("", "sec_open_backup", BtnSecondary, "dw_database"),
+			Btn("Rate Limits • "+capFirst(g.RateLimitMode), "sec_open_ratelimit", BtnSuccess, "dw_clock"),
+			Btn("Backup", "sec_open_backup", BtnSecondary, "dw_database"),
+			DashboardBtn(dashURL),
 		),
 	}
 
@@ -387,7 +388,7 @@ func BuildPenaltyPageV2(g *database.GuildConfig, mod string) []interface{} {
 	return []interface{}{Container(ColorGraphite, items...)}
 }
 
-func BuildSetupV2(g *database.GuildConfig) []interface{} {
+func BuildSetupV2(g *database.GuildConfig, dashURL string) []interface{} {
 	chLabel := func(id, fallback string) string {
 		if id == "" {
 			return fallback
@@ -434,8 +435,9 @@ func BuildSetupV2(g *database.GuildConfig) []interface{} {
 		Section(fmt.Sprintf("%s **Common Role**\n%s", E("dw_shield"), roleLabel(g.CommonRole, "One empty role every member gets (zero permissions)")), GearBtn("setup_open_commonrole", g.CommonRole != "")),
 		Section(fmt.Sprintf("%s **Tickets**\n%s", E("dw_database"), chLabel(g.TicketCategory, "Private support tickets with staff roles, logs and transcripts")), GearBtn("setup_open_tickets", g.TicketCategory != "")),
 		Row(
-			Btn("Admin Role Approval • Set up", "setup_open_adminrole", BtnSecondary, "dw_crown"),
-			Btn("Bot Profile • Set up", "setup_open_profile", BtnSecondary, "dw_bot"),
+			Btn("Admin Role Approval", "setup_open_adminrole", BtnSecondary, "dw_crown"),
+			Btn("Bot Profile", "setup_open_profile", BtnSecondary, "dw_bot"),
+			DashboardBtn(dashURL),
 		),
 	}
 
@@ -574,26 +576,33 @@ func BuildSetupSubPageV2(g *database.GuildConfig, sub string) []interface{} {
 	return []interface{}{Container(ColorGraphite, items...)}
 }
 
-func BuildHelpV2(page, ownerID, supportInvite, botInvite string) []interface{} {
+// BuildHelpV2 strictly hides Developer/Bot Owner commands from everyone except Bot Owner!
+func BuildHelpV2(page, viewerID, ownerID, supportInvite, dashURL string) []interface{} {
+	isOwner := viewerID == ownerID
+
 	var body string
 	switch page {
 	case "slash":
-		body = fmt.Sprintf("## %s Slash Commands\nType `/` to use them. %s = needs the server password.\n\n**Configure**\n`/setup` %s — every server feature\n`/security` %s — protections and Anti-Nuke\n`/reset` — reset server password (owner)\n`/security_status` — what is on right now\n\n**Password & Licensing**\n`/createpassword` — create or change (owner)\n`/plans` — view BOT ONLY & BOT + AI pricing\n`/redeem` — activate server license key\n`/setapikey` — set Groq/Gemini API key\n\n**Moderation (Hierarchy Shield)**\n`/ban` `/kick` `/timeout` — I act for you, with daily limits",
+		body = fmt.Sprintf("## %s Slash Commands\nType `/` to use them. %s = needs the server password.\n\n**Configure**\n`/setup` %s — every server feature\n`/security` %s — protections and Anti-Nuke\n`/reset` — reset server password (owner)\n`/security_status` — what is on right now\n\n**Password & Licensing**\n`/createpassword` — create or change\n`/plans` — view BOT ONLY & BOT + AI pricing\n`/redeem` — activate server license key\n`/setapikey` — set Groq/Gemini API key\n\n**Moderation (Hierarchy Shield)**\n`/ban` `/kick` `/timeout` — daily capped moderation",
 			E("dw_shield"), E("dw_settings"), E("dw_settings"), E("dw_settings"))
 	case "prefix1":
-		body = fmt.Sprintf("## %s Prefix Commands • Voice\n`vc` = only your voice channel • `all` = every voice channel. Your command goes after 10 s, my reply after 50 s.\n\n**Mute & deafen**\n`!muteall` `!ma` — mute everyone\n`!unmuteall` `!uma` — unmute everyone\n`!deafenall` `!da` — deafen everyone\n`!undeafenall` `!uda` — undeafen everyone\n`!mutevc` `!mvc` — mute your channel\n`!unmutevc` `!umv` — unmute your channel\n`!deafenvc` `!dvc` — deafen your channel\n`!undeafenvc` `!udv` — undeafen your channel\n\n**Move & disconnect**\n`!moveall` `!mva` • `!movevc` `!mvv`\n`!disconnectall` `!dca` • `!disconnectvc` `!dvv`\n`!vcinfo` `!vci` • `@DARKWALL` — join/leave VC",
+		body = fmt.Sprintf("## %s Prefix Commands • Voice\n`vc` = only your voice channel • `all` = every voice channel. Your command deletes after 10 s, bot reply after 50 s.\n\n**Mute & deafen**\n`!muteall` `!ma` — mute everyone\n`!unmuteall` `!uma` — unmute everyone\n`!deafenall` `!da` — deafen everyone\n`!undeafenall` `!uda` — undeafen everyone\n`!mutevc` `!mvc` — mute your channel\n`!unmutevc` `!umv` — unmute your channel\n`!deafenvc` `!dvc` — deafen your channel\n`!undeafenvc` `!udv` — undeafen your channel\n\n**Move & disconnect**\n`!moveall` `!mva` • `!movevc` `!mvv`\n`!disconnectall` `!dca` • `!disconnectvc` `!dvv`\n`!vcinfo` `!vci` • `@DARKWALL` — join/leave VC",
 			E("dw_bot"))
 	case "prefix2":
-		body = fmt.Sprintf("## %s Prefix Commands • Server\nModeration, info and owner commands.\n\n**Moderation**\n`!clear` `!cl` — delete messages (`!clear 20`)\n`!serverlock` `!sl` — lock every channel\n`!unlock` `!ul` — lift the lockdown\n\n**Info**\n`!serverinfo` `!si` • `!userinfo` `!ui` • `!avatar` `!av` • `!admins` `!adm` • `!ping` `!p` • `!help` `!h`\n\n**Developer (`Error` — Works in Server & Direct DM)**\n`!genkey <days> <basic|ai>` • `!grantfriend <guild_id>` • `!grantowner <guild_id>` • `!revokekey` • `!servers` • `!status`",
-			E("dw_settings"))
+		ownerBlock := ""
+		if isOwner {
+			ownerBlock = "\n\n**Developer (`Error` — Server & Direct DM)**\n`!genkey <days> <basic|ai>` • `!grantfriend <guild_id>`\n`!grantowner <guild_id>` • `!revokekey <key|guild_id>`\n`!servers` • `!status` • `!setavatar` • `!setbanner`"
+		}
+		body = fmt.Sprintf("## %s Prefix Commands • Server\nModeration and server info commands.\n\n**Moderation**\n`!clear` `!cl` — delete messages (`!clear 20`)\n`!serverlock` `!sl` — lock every channel\n`!unlock` `!ul` — lift the lockdown\n\n**Info**\n`!serverinfo` `!si` • `!userinfo` `!ui` • `!avatar` `!av` • `!admins` `!adm` • `!ping` `!p` • `!help` `!h`%s",
+			E("dw_settings"), ownerBlock)
 	case "features":
-		body = fmt.Sprintf("## %s Features\nEverything here is set up in `/setup`.\n\n**Members**\n**Welcome / Goodbye** — channel message + DM\n**Invite tracking** — log new member joins\n**Nickname tag** — prefix / suffix on every nickname\n**Mention DMs** — a DM when you are mentioned\n**Tickets** — private support channels, staff roles & Close button\n\n**Voice**\n**Temp voice channels** — join-to-create, auto-deleted\n**Drag Me** — move yourself between channels\n**AFK** — deafened people moved to the AFK channel\n\n**Logs & profile**\n**Logs** — bans, roles, voice, deleted messages, Server Logs",
+		body = fmt.Sprintf("## %s Features\nEverything here is set up in `/setup`.\n\n**Members**\n**Welcome / Goodbye** — channel message + DM\n**Invite tracking** — log new member joins\n**Nickname tag** — prefix / suffix on every nickname\n**Mention DMs** — a DM when you are mentioned\n**Tickets** — private support channels, staff roles & Close button\n\n**Voice**\n**Temp voice channels** — join-to-create, auto-deleted\n**Drag Me** — move yourself between channels\n**AFK** — deafened people moved to the AFK channel\n\n**Logs & Dashboard**\n**Logs** — bans, roles, voice, deleted messages, Server Logs",
 			E("dw_crown"))
 	case "aegis":
-		body = fmt.Sprintf("## %s Obsidian Aegis\nDARKWALL's security core — layered, sealed and always watching.\n\n**Sealed settings**\nEvery change needs the server password — the owner and admins too.\n5 wrong tries -> 10-minute lockout and the owner is alerted • bcrypt-hashed\n\n**Sentinel Anti-Nuke**\n46 modules read the audit log the moment it changes: the attacker is kicked/banned and the damage undone.",
+		body = fmt.Sprintf("## %s Obsidian Aegis\nDARKWALL's security core — layered, sealed and always watching.\n\n**Sealed settings**\nEvery change needs the server password.\n5 wrong tries -> 10-minute lockout and the owner is alerted • bcrypt-hashed\n\n**Sentinel Anti-Nuke**\n46 modules read the audit log the moment it changes: the attacker is kicked/banned and the damage undone.",
 			E("dw_shield"))
 	case "security":
-		body = fmt.Sprintf("## %s Security\nEverything here is in `/security` (owner, password).\n\n**Protections**\n%s **Bad words** — blocked words & AI filter deleted\n%s **Bots** — unapproved bots removed\n%s **Links • Files** — only in allowed channels\n%s **Spam** — floods and repeats deleted\n%s **Webhooks** — unapproved webhooks deleted\n%s **Invites** — only the official link\n%s **Raids** — new accounts muted until they verify\n\n**Anti-Nuke • Sentinel**\n46 modules, instant BAN/KICK + undo",
+		body = fmt.Sprintf("## %s Security\nEverything here is in `/security` (password sealed).\n\n**Protections**\n%s **Bad words** — blocked words & AI filter deleted\n%s **Bots** — unapproved bots removed\n%s **Links • Files** — only in allowed channels\n%s **Spam** — floods and repeats deleted\n%s **Webhooks** — unapproved webhooks deleted\n%s **Invites** — only the official link\n%s **Raids** — new accounts muted until they verify\n\n**Anti-Nuke • Sentinel**\n46 modules, instant BAN/KICK + undo",
 			E("dw_ai"), E("dw_block"), E("dw_bot"), E("dw_link"), E("dw_clock"), E("dw_shield"), E("dw_block"), E("dw_dot"))
 	case "password":
 		body = fmt.Sprintf("## %s Password\nOne server password guards every settings change.\n\n**Asked from everyone, every time**\n`/setup` • `/security` • `/reset`\n\n**Manage**\n`/createpassword` — create, or change\n`/reset` — owner resets password\n\n**Guarding**\n5 wrong tries in 10 min -> locked out 10 min, owner told • stored with bcrypt",
@@ -608,7 +617,7 @@ func BuildHelpV2(page, ownerID, supportInvite, botInvite string) []interface{} {
 		SelectOpt("Home", "Back to the main help page", "home", "dw_dot", page == "home"),
 		SelectOpt("Slash Commands", "Configuration commands (/setup, /security, etc.)", "slash", "dw_shield", page == "slash"),
 		SelectOpt("Prefix Commands (1/2)", "Voice moderation commands (!muteall, etc.)", "prefix1", "dw_bot", page == "prefix1"),
-		SelectOpt("Prefix Commands (2/2)", "!clear, !serverlock, !serverinfo & Owner", "prefix2", "dw_settings", page == "prefix2"),
+		SelectOpt("Prefix Commands (2/2)", "!clear, !serverlock, !serverinfo & more", "prefix2", "dw_settings", page == "prefix2"),
 		SelectOpt("Features", "Detailed feature explanations", "features", "dw_crown", page == "features"),
 		SelectOpt("Obsidian Aegis", "The security core", "aegis", "dw_database", page == "aegis"),
 		SelectOpt("Security", "Security & protection features", "security", "dw_ai", page == "security"),
@@ -618,6 +627,7 @@ func BuildHelpV2(page, ownerID, supportInvite, botInvite string) []interface{} {
 	btnRow := []interface{}{
 		Btn("", "help_close_btn", BtnDanger, "dw_block"),
 		LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown"),
+		DashboardBtn(dashURL),
 	}
 	if strings.TrimSpace(supportInvite) != "" {
 		btnRow = append(btnRow, LinkBtn("Support Server", supportInvite, "dw_shield"))
@@ -633,12 +643,44 @@ func BuildHelpV2(page, ownerID, supportInvite, botInvite string) []interface{} {
 	return []interface{}{Container(ColorGraphite, items...)}
 }
 
-func BuildLockedV2(guildName, ownerID, supportInvite string) []interface{} {
-	body := fmt.Sprintf("## %s DARKWALL • Server Locked\n**%s** does not have an active **DARKWALL** license.\n\n**How to Activate**\n◇ View plans with `/plans` (`BOT ONLY` or `BOT + AI`)\n◇ Click **Contact Developer (Error)** below to buy your key\n◇ Run `/redeem <LICENSE_KEY>` to unlock all 11 shields",
+func BuildCustomerDMV2(basicPrice, aiPrice, upi, paypal, ownerID, dashURL string) []interface{} {
+	body := fmt.Sprintf("## %s DARKWALL • Commercial & Support Portal\nZero-Trust Discord Security • Sentinel Anti-Nuke (46 Modules) • AI Abuse Filter\n\n%s **PLAN 1: BOT ONLY — `%s`**\n◇ Sentinel Anti-Nuke (46 Modules) + Auto-Recovery\n◇ Anti-Raid, Bot, Webhook, Invite & Spam Shields\n◇ Hierarchy Shield, Bcrypt Password Gate & Backup Vault\n\n%s **PLAN 2: BOT + AI — `%s`**\n◇ Everything in **BOT ONLY**\n◇ **AI Abuse & Obfuscation Filter** Unlocked (Dedicated API Key included)\n\n%s **Payment Details**\n◇ **UPI (India):** `%s`\n◇ **PayPal (Global):** `%s`\n\n*To purchase a license key or request a Friend Pass, DM Developer **Error** directly using the button below.*",
+		E("dw_shield"), E("dw_shield"), basicPrice, E("dw_ai"), aiPrice, E("dw_database"), upi, paypal)
+
+	return []interface{}{
+		Container(ColorGraphite,
+			Text(HeaderLine("COMMERCIAL")),
+			Text(body),
+			Sep(true),
+			Row(
+				LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown"),
+				DashboardBtn(dashURL),
+			),
+		),
+	}
+}
+
+func BuildDashboardComingSoonV2(ownerID string) []interface{} {
+	body := fmt.Sprintf("## %s DARKWALL • Web Dashboard\n**Status:** `COMING SOON`\n\nThe official **DARKWALL Web Control Dashboard** is currently under active development by **Error**.\n\n**What's Coming:**\n◇ Live Web Control Panel for `/security` & `/setup`\n◇ Real-Time Sentinel Anti-Nuke & Audit Logs\n◇ One-Click License & Backup Vault Management\n\n*Meanwhile, all 46 Anti-Nuke modules & 11 protections are 100% live inside Discord via `/security` and `/setup`.*",
+		E("dw_crown"))
+
+	return []interface{}{
+		Container(ColorGraphite,
+			Text(HeaderLine("WEB DASHBOARD")),
+			Text(body),
+			Sep(true),
+			Row(LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown")),
+		),
+	}
+}
+
+func BuildLockedV2(guildName, ownerID, supportInvite, dashURL string) []interface{} {
+	body := fmt.Sprintf("## %s DARKWALL • Server Locked\n**%s** does not have an active **DARKWALL** license.\n\n**How to Activate**\n◇ View plans with `/plans` (`BOT ONLY` or `BOT + AI`)\n◇ Click **Contact Developer (Error)** below to get your key\n◇ Run `/redeem <LICENSE_KEY>` to unlock all 11 shields",
 		E("dw_block"), guildName)
 
 	btns := []interface{}{
 		LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown"),
+		DashboardBtn(dashURL),
 	}
 	if strings.TrimSpace(supportInvite) != "" {
 		btns = append(btns, LinkBtn("Support Server", supportInvite, "dw_shield"))
@@ -654,7 +696,7 @@ func BuildLockedV2(guildName, ownerID, supportInvite string) []interface{} {
 	}
 }
 
-func BuildPlansV2(basicPrice, aiPrice, upi, paypal, ownerID string) []interface{} {
+func BuildPlansV2(basicPrice, aiPrice, upi, paypal, ownerID, dashURL string) []interface{} {
 	body := fmt.Sprintf("## %s DARKWALL • Commercial Plans\n\n%s **PLAN 1: BOT ONLY — `%s`**\n◇ Sentinel Anti-Nuke (46 Modules) + Auto-Recovery\n◇ Anti-Raid, Bot, Webhook, Invite & Spam Shields\n◇ Hierarchy Shield, Bcrypt Password Gate & Backup Vault\n\n%s **PLAN 2: BOT + AI — `%s`**\n◇ Everything in **BOT ONLY**\n◇ **AI Abuse & Obfuscation Filter** Unlocked (Dedicated API Key included)\n\n%s **Payment Methods**\n◇ **UPI (India):** `%s`\n◇ **PayPal (Global):** `%s`\n\n*Send payment screenshot in DM to Developer **Error** to receive your key instantly.*",
 		E("dw_crown"), E("dw_shield"), basicPrice, E("dw_ai"), aiPrice, E("dw_database"), upi, paypal)
 
@@ -663,7 +705,10 @@ func BuildPlansV2(basicPrice, aiPrice, upi, paypal, ownerID string) []interface{
 			Text(HeaderLine("COMMERCIAL")),
 			Text(body),
 			Sep(true),
-			Row(LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown")),
+			Row(
+				LinkBtn("Contact Developer (Error)", fmt.Sprintf("https://discord.com/users/%s", ownerID), "dw_crown"),
+				DashboardBtn(dashURL),
+			),
 		),
 	}
 }

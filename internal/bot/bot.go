@@ -91,6 +91,14 @@ func (b *DarkwallBot) registerHandlers() {
 		log.Printf("DARKWALL • SECURITY PRO V2 Online as %s | Developer: Error", r.User.String())
 	})
 
+	// Raw Event Listener for INTERACTION_CREATE -> Bypasses discordgo v0.28.1's Container (type 17) unmarshal error
+	// so every button, dropdown select menu, modal, and slash command responds instantaneously!
+	s.AddHandler(func(s *discordgo.Session, e *discordgo.Event) {
+		if e.Type == "INTERACTION_CREATE" {
+			go commands.HandleRawInteraction(s, e.RawData, b.Store, b.Sec, b.Cfg)
+		}
+	})
+
 	s.AddHandler(func(s *discordgo.Session, g *discordgo.GuildCreate) {
 		for _, bl := range b.Store.Global.BlacklistedGuilds {
 			if g.ID == bl {
@@ -118,14 +126,14 @@ func (b *DarkwallBot) registerHandlers() {
 
 			if g.OwnerID != "" && g.OwnerID != b.Cfg.BotOwnerID {
 				if ownerDM, err := s.UserChannelCreate(g.OwnerID); err == nil {
-					_, _ = ui.SendV2ChannelMessage(s.Token, ownerDM.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite))
+					_, _ = ui.SendV2ChannelMessage(s.Token, ownerDM.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite, b.Cfg.DashboardURL))
 				}
 			}
 
 			if licensed, _ := b.Store.IsGuildLicensed(g.ID, g.OwnerID, b.Cfg.BotOwnerID); !licensed {
 				for _, ch := range g.Channels {
 					if ch.Type == discordgo.ChannelTypeGuildText {
-						if _, err := ui.SendV2ChannelMessage(s.Token, ch.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite)); err == nil {
+						if _, err := ui.SendV2ChannelMessage(s.Token, ch.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite, b.Cfg.DashboardURL)); err == nil {
 							break
 						}
 					}
@@ -168,10 +176,6 @@ func (b *DarkwallBot) registerHandlers() {
 			desc := fmt.Sprintf("**Author:** <@%s>\n**Channel:** <#%s>\n**Content:** %s", m.BeforeDelete.Author.ID, m.ChannelID, m.BeforeDelete.Content)
 			_, _ = ui.SendV2ChannelMessage(s.Token, g.MsgLogChannel, ui.BuildStatusCardV2(ui.E("dw_logs")+" Message Deleted", desc, ui.ColorGraphite))
 		}
-	})
-
-	s.AddHandler(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
-		commands.HandleInteraction(s, i, b.Store, b.Sec, b.Cfg)
 	})
 
 	s.AddHandler(func(s *discordgo.Session, m *discordgo.GuildMemberAdd) {
