@@ -313,3 +313,53 @@ func EditV2ChannelMessage(botToken, channelID, messageID string, components []in
 	}
 	return nil
 }
+
+func SendDeferredInteraction(interactionID, interactionToken string, respType int, ephemeral bool) error {
+	flags := FlagIsComponentsV2
+	if ephemeral {
+		flags |= FlagEphemeral
+	}
+	body, _ := json.Marshal(map[string]interface{}{
+		"type": respType,
+		"data": map[string]interface{}{
+			"flags": flags,
+		},
+	})
+	url := fmt.Sprintf("https://discord.com/api/v10/interactions/%s/%s/callback", interactionID, interactionToken)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("[DEFER INTERACTION HTTP ERROR] %v", err)
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		log.Printf("[DEFER INTERACTION API ERROR %d] %s", resp.StatusCode, string(b))
+		return fmt.Errorf("discord defer callback %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
+func EditInteractionResponse(appID, interactionToken string, components []interface{}) error {
+	body, _ := json.Marshal(V2Payload{
+		Flags:      FlagIsComponentsV2,
+		Components: components,
+	})
+	url := fmt.Sprintf("https://discord.com/api/v10/webhooks/%s/%s/messages/@original", appID, interactionToken)
+	req, _ := http.NewRequest("PATCH", url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("[EDIT INTERACTION HTTP ERROR] %v", err)
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		log.Printf("[EDIT INTERACTION API ERROR %d] %s", resp.StatusCode, string(b))
+		return fmt.Errorf("discord edit response %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}

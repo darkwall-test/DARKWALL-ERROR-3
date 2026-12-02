@@ -252,15 +252,19 @@ func isServerOwnerOnly(s *discordgo.Session, i *RawInteraction, cfg *config.Conf
 }
 
 func respondV2(s *discordgo.Session, i *RawInteraction, cfg *config.Config, isUpdate bool, ephemeral bool, comps []interface{}) {
-	respType := 4
-	if isUpdate {
-		respType = 7
-	}
 	ownerScoped := isServerOwnerOnly(s, i, cfg)
 	if ownerScoped {
 		ephemeral = true
 	}
-	_ = ui.SendV2Interaction(i.ID, i.Token, respType, ephemeral, comps)
+	if i.Type == 3 {
+		_ = ui.EditInteractionResponse(s.State.User.ID, i.Token, comps)
+	} else {
+		respType := 4
+		if isUpdate {
+			respType = 7
+		}
+		_ = ui.SendV2Interaction(i.ID, i.Token, respType, ephemeral, comps)
+	}
 
 	if ownerScoped && !isUpdate {
 		go func(appID, tok string) {
@@ -690,6 +694,20 @@ func handleModalSubmit(s *discordgo.Session, i *RawInteraction, store *database.
 func handleComponent(s *discordgo.Session, i *RawInteraction, store *database.Store, sec *security.Engine, cfg *config.Config) {
 	cid := i.Data.CustomID
 	userID := i.UserID()
+
+	// Modal-opening actions must open a modal directly (type 9), not defer
+	isModalTrigger := cid == "hierarchy_limit_select" ||
+		cid == "mod_add_badword" ||
+		cid == "mod_add_bot" ||
+		cid == "mod_add_webhook" ||
+		cid == "mod_set_invite" ||
+		cid == "setup_modal_welcome" ||
+		cid == "setup_modal_nick"
+
+	if !isModalTrigger {
+		// Immediately acknowledge component interaction within <200ms so Discord never shows "didn't respond in time"
+		_ = ui.SendDeferredInteraction(i.ID, i.Token, 6, true)
+	}
 
 	if cid == "dashboard_coming_soon" {
 		respondV2(s, i, cfg, false, true, ui.BuildDashboardComingSoonV2(cfg.BotOwnerID))
