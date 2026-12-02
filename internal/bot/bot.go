@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -58,6 +59,7 @@ func (b *DarkwallBot) Start() error {
 	}
 
 	go b.startStatusRotator()
+	go b.startChannelStatusUpdater()
 	return nil
 }
 
@@ -69,6 +71,10 @@ func (b *DarkwallBot) startStatusRotator() {
 		if interval < 5 {
 			interval = 10
 		}
+		presence := b.Store.Global.StatusPresence
+		if presence == "" {
+			presence = "dnd"
+		}
 		if len(statuses) > 0 {
 			item := statuses[idx%len(statuses)]
 			idx++
@@ -76,7 +82,7 @@ func (b *DarkwallBot) startStatusRotator() {
 			text := strings.ReplaceAll(item.Text, "{servers}", strconv.Itoa(serverCount))
 			statusLine := strings.TrimSpace(item.Emoji + " " + text)
 			_ = b.Session.UpdateStatusComplex(discordgo.UpdateStatusData{
-				Status:     "dnd",
+				Status:     presence,
 				Activities: []*discordgo.Activity{{Name: "Custom Status", Type: discordgo.ActivityTypeCustom, State: statusLine}},
 			})
 		}
@@ -91,11 +97,10 @@ func (b *DarkwallBot) registerHandlers() {
 		log.Printf("DARKWALL • SECURITY PRO V2 Online as %s | Developer: Error", r.User.String())
 	})
 
-	// Raw Event Listener for INTERACTION_CREATE -> Bypasses discordgo v0.28.1's Container (type 17) unmarshal error
-	// so every button, dropdown select menu, modal, and slash command responds instantaneously!
-	s.AddHandler(func(s *discordgo.Session, e *discordgo.Event) {
-		if e.Type == "INTERACTION_CREATE" {
-			go commands.HandleRawInteraction(s, e.RawData, b.Store, b.Sec, b.Cfg)
+	s.AddHandlerRaw(func(s *discordgo.Session, evt *discordgo.Event) {
+		if evt != nil && evt.Type == "INTERACTION_CREATE" {
+			var raw json.RawMessage = evt.RawData
+			go commands.HandleRawInteraction(s, raw, b.Store, b.Sec, b.Cfg)
 		}
 	})
 
@@ -203,7 +208,7 @@ func (b *DarkwallBot) registerHandlers() {
 		if vs.ChannelID != "" && vs.ChannelID == g.TempVCTrigger {
 			if user, err := s.User(vs.UserID); err == nil {
 				ch, err := s.GuildChannelCreateComplex(vs.GuildID, discordgo.GuildChannelCreateData{
-					Name:     "🔊 " + user.Username + "'s VC",
+					Name:     "VC • " + user.Username,
 					Type:     discordgo.ChannelTypeGuildVoice,
 					ParentID: g.TempVCCategory,
 				})
@@ -297,4 +302,19 @@ func fetchLatestAuditExecutor(s *discordgo.Session, guildID string, actionType d
 		return ""
 	}
 	return logs.AuditLogEntries[0].UserID
+}
+
+func (b *DarkwallBot) startChannelStatusUpdater() {
+	for {
+		time.Sleep(60 * time.Second)
+		for _, guild := range b.Session.State.Guilds {
+			gc := b.Store.GetGuild(guild.ID)
+			if gc.ChannelStatusChannel == "" || gc.ChannelStatusMsgID == "" {
+				continue
+			}
+			_, planTier := b.Store.IsGuildLicensed(guild.ID, guild.OwnerID, b.Cfg.BotOwnerID)
+			board := commands.BuildGuildStatusBoard(b.Session, gc, planTier)
+			_ = ui.EditV2ChannelMessage(b.Session.Token, gc.ChannelStatusChannel, gc.ChannelStatusMsgID, board)
+		}
+	}
 }

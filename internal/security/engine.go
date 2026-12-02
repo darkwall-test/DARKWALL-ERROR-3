@@ -25,6 +25,7 @@ type Engine struct {
 	msgTimes     map[string][]time.Time
 	joinTracker  map[string][]time.Time
 	badWordWarns map[string]int
+	userWarns    map[string]int
 	modDaily     map[string]int
 	tempVCs      map[string]bool
 	openTickets  map[string]string
@@ -39,10 +40,24 @@ func NewEngine(store *database.Store, ownerID, managedAIKey string) *Engine {
 		msgTimes:     make(map[string][]time.Time),
 		joinTracker:  make(map[string][]time.Time),
 		badWordWarns: make(map[string]int),
+		userWarns:    make(map[string]int),
 		modDaily:     make(map[string]int),
 		tempVCs:      make(map[string]bool),
 		openTickets:  make(map[string]string),
 	}
+}
+
+func (e *Engine) AddWarning(guildID, userID, reason string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.userWarns[guildID+":"+userID]++
+	return e.userWarns[guildID+":"+userID]
+}
+
+func (e *Engine) ClearWarnings(guildID, userID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.userWarns, guildID+":"+userID)
 }
 
 func (e *Engine) GetOpenTicket(guildID, userID string) string {

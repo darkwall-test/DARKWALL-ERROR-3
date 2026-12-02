@@ -2,11 +2,8 @@ CREATE TABLE IF NOT EXISTS bot_global_config (
     id INT PRIMARY KEY DEFAULT 1,
     maintenance_mode BOOLEAN DEFAULT FALSE,
     status_interval_sec INT DEFAULT 10,
-    statuses JSONB DEFAULT '[
-        {"emoji": "🛡️", "text": "DARKWALL • SECURITY"},
-        {"emoji": "⚡", "text": "Guarding {servers} servers"},
-        {"emoji": "🔒", "text": "Dev: Error | /plans"}
-    ]'::jsonb,
+    status_presence TEXT DEFAULT 'dnd',
+    statuses JSONB DEFAULT '[]'::jsonb,
     blacklisted_users JSONB DEFAULT '[]'::jsonb,
     blacklisted_guilds JSONB DEFAULT '[]'::jsonb,
     antinuke_bypass_guilds JSONB DEFAULT '[]'::jsonb,
@@ -16,6 +13,7 @@ CREATE TABLE IF NOT EXISTS bot_global_config (
 );
 
 ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS announced_guilds JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS status_presence TEXT DEFAULT 'dnd';
 INSERT INTO bot_global_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS license_keys (
@@ -137,3 +135,7 @@ CREATE TABLE IF NOT EXISTS guild_backups (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(guild_id, slot)
 );
+
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_channel TEXT DEFAULT '';
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_msg_id TEXT DEFAULT '';
+ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_interval INT DEFAULT 60;

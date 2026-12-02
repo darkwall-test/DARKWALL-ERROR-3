@@ -91,7 +91,7 @@ func GearBtn(customID string, active bool) map[string]interface{} {
 	if ico := V2Icon("dw_settings"); ico != nil {
 		b["emoji"] = ico
 	} else {
-		b["label"] = "Set"
+		b["label"] = "Configure"
 	}
 	return b
 }
@@ -126,7 +126,6 @@ func LinkBtn(label, url, iconName string) map[string]interface{} {
 	return b
 }
 
-// DashboardBtn returns a live Link button if DASHBOARD_URL is configured, otherwise an interactive "Dashboard • Coming Soon" button!
 func DashboardBtn(dashURL string) map[string]interface{} {
 	if strings.TrimSpace(dashURL) != "" {
 		return LinkBtn("Web Dashboard", strings.TrimSpace(dashURL), "dw_crown")
@@ -230,6 +229,17 @@ func SendV2Interaction(interactionID, interactionToken string, respType int, eph
 	return nil
 }
 
+func DeleteInteractionResponse(appID, interactionToken string) error {
+	url := fmt.Sprintf("https://discord.com/api/v10/webhooks/%s/%s/messages/@original", appID, interactionToken)
+	req, _ := http.NewRequest("DELETE", url, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
 func SendV2ChannelMessage(botToken, channelID string, components []interface{}) (string, error) {
 	body, _ := json.Marshal(V2Payload{
 		Flags:      FlagIsComponentsV2,
@@ -259,7 +269,7 @@ func SendV2ChannelMessage(botToken, channelID string, components []interface{}) 
 
 func SendV2InteractionModal(interactionID, interactionToken, customID, title string, components interface{}) error {
 	body, _ := json.Marshal(map[string]interface{}{
-		"type": 9, // InteractionResponseModal
+		"type": 9,
 		"data": map[string]interface{}{
 			"custom_id":  customID,
 			"title":      title,
@@ -279,6 +289,27 @@ func SendV2InteractionModal(interactionID, interactionToken, customID, title str
 		b, _ := io.ReadAll(resp.Body)
 		log.Printf("[MODAL API ERROR %d] %s", resp.StatusCode, string(b))
 		return fmt.Errorf("modal callback %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
+func EditV2ChannelMessage(botToken, channelID, messageID string, components []interface{}) error {
+	body, _ := json.Marshal(V2Payload{
+		Flags:      FlagIsComponentsV2,
+		Components: components,
+	})
+	url := fmt.Sprintf("https://discord.com/api/v10/channels/%s/messages/%s", channelID, messageID)
+	req, _ := http.NewRequest("PATCH", url, bytes.NewReader(body))
+	req.Header.Set("Authorization", formatAuthToken(botToken))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("discord v2 edit msg %d: %s", resp.StatusCode, string(b))
 	}
 	return nil
 }

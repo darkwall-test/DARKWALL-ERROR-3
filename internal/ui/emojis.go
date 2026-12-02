@@ -8,18 +8,19 @@ import (
 var (
 	emojiMu  sync.RWMutex
 	emojiMap = map[string]string{
-		"dw_shield":   "▪",
-		"dw_ai":       "▪",
-		"dw_database": "▪",
-		"dw_block":    "▪",
-		"dw_bot":      "▪",
-		"dw_logs":     "▪",
-		"dw_settings": "▪",
-		"dw_clock":    "▪",
-		"dw_dot":      "▪",
-		"dw_off":      "▪",
-		"dw_link":     "▪",
-		"dw_crown":    "▪",
+		"dw_shield":   "",
+		"dw_ai":       "",
+		"dw_database": "",
+		"dw_block":    "",
+		"dw_bot":      "",
+		"dw_check":    "",
+		"dw_logs":     "",
+		"dw_settings": "",
+		"dw_clock":    "",
+		"dw_dot":      "",
+		"dw_off":      "",
+		"dw_link":     "",
+		"dw_crown":    "",
 	}
 )
 
@@ -32,10 +33,7 @@ func SetEmoji(name, formatted string) {
 func E(name string) string {
 	emojiMu.RLock()
 	defer emojiMu.RUnlock()
-	if val, ok := emojiMap[name]; ok {
-		return val
-	}
-	return "▪"
+	return emojiMap[name]
 }
 
 type V2Emoji struct {

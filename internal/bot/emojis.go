@@ -62,7 +62,7 @@ func (b *DarkwallBot) SyncApplicationEmojis() {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if ext != ".gif" && ext != ".png" {
+		if ext != ".gif" {
 			continue
 		}
 		name := strings.TrimSuffix(entry.Name(), ext)
@@ -74,11 +74,7 @@ func (b *DarkwallBot) SyncApplicationEmojis() {
 		if err != nil {
 			continue
 		}
-		mime := "image/png"
-		if ext == ".gif" {
-			mime = "image/gif"
-		}
-		dataURI := fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(data))
+		dataURI := fmt.Sprintf("data:image/gif;base64,%s", base64.StdEncoding.EncodeToString(data))
 		payload, _ := json.Marshal(map[string]string{"name": name, "image": dataURI})
 
 		upReq, _ := http.NewRequest("POST", apiURL, bytes.NewReader(payload))

@@ -22,6 +22,7 @@ type StatusItem struct {
 type GlobalConfig struct {
 	MaintenanceMode      bool         `json:"maintenance_mode"`
 	StatusIntervalSec    int          `json:"status_interval_sec"`
+	StatusPresence       string       `json:"status_presence"`
 	Statuses             []StatusItem `json:"statuses"`
 	BlacklistedUsers     []string     `json:"blacklisted_users"`
 	BlacklistedGuilds    []string     `json:"blacklisted_guilds"`
@@ -71,6 +72,9 @@ type GuildConfig struct {
 	VCLogChannel            string    `json:"vc_log_channel"`
 	MsgLogChannel           string    `json:"msg_log_channel"`
 	ServerLogChannel        string    `json:"server_log_channel"`
+	ChannelStatusChannel    string    `json:"channel_status_channel"`
+	ChannelStatusMsgID      string    `json:"channel_status_msg_id"`
+	ChannelStatusInterval   int       `json:"channel_status_interval"`
 	TicketCategory          string    `json:"ticket_category"`
 	TicketStaffRole         string    `json:"ticket_staff_role"`
 	TicketOnePerUser        bool      `json:"ticket_one_per_user"`
@@ -134,11 +138,7 @@ func NewStore(dbURL string) *Store {
 		UnlockedSes:  make(map[string]time.Time),
 		Global: &GlobalConfig{
 			StatusIntervalSec: 10,
-			Statuses: []StatusItem{
-				{Emoji: "🛡️", Text: "DARKWALL • SECURITY"},
-				{Emoji: "⚡", Text: "Guarding {servers} servers"},
-				{Emoji: "🔒", Text: "Dev: Error | /plans"},
-			},
+			StatusPresence:    "dnd",
 		},
 	}
 
@@ -168,9 +168,9 @@ func (s *Store) LoadGlobalConfig() {
 	var gc GlobalConfig
 
 	err := s.Pool.QueryRow(ctx, `
-		SELECT maintenance_mode, status_interval_sec, statuses, blacklisted_users, blacklisted_guilds, antinuke_bypass_guilds, COALESCE(announced_guilds, '[]'::jsonb), support_invite, bot_invite
+		SELECT maintenance_mode, status_interval_sec, COALESCE(status_presence, 'dnd'), statuses, blacklisted_users, blacklisted_guilds, antinuke_bypass_guilds, COALESCE(announced_guilds, '[]'::jsonb), support_invite, bot_invite
 		FROM bot_global_config WHERE id = 1
-	`).Scan(&gc.MaintenanceMode, &gc.StatusIntervalSec, &statusesRaw, &blUsersRaw, &blGuildsRaw, &bypassRaw, &annRaw, &gc.SupportInvite, &gc.BotInvite)
+	`).Scan(&gc.MaintenanceMode, &gc.StatusIntervalSec, &gc.StatusPresence, &statusesRaw, &blUsersRaw, &blGuildsRaw, &bypassRaw, &annRaw, &gc.SupportInvite, &gc.BotInvite)
 	if err != nil {
 		return
 	}
@@ -200,9 +200,9 @@ func (s *Store) SaveGlobalConfig() {
 
 	_, _ = s.Pool.Exec(context.Background(), `
 		UPDATE bot_global_config
-		SET maintenance_mode=$1, status_interval_sec=$2, statuses=$3, blacklisted_users=$4, blacklisted_guilds=$5, antinuke_bypass_guilds=$6, announced_guilds=$7, support_invite=$8, bot_invite=$9
+		SET maintenance_mode=$1, status_interval_sec=$2, status_presence=$3, statuses=$4, blacklisted_users=$5, blacklisted_guilds=$6, antinuke_bypass_guilds=$7, announced_guilds=$8, support_invite=$9, bot_invite=$10
 		WHERE id=1
-	`, gc.MaintenanceMode, gc.StatusIntervalSec, statusesRaw, blUsersRaw, blGuildsRaw, bypassRaw, annRaw, gc.SupportInvite, gc.BotInvite)
+	`, gc.MaintenanceMode, gc.StatusIntervalSec, gc.StatusPresence, statusesRaw, blUsersRaw, blGuildsRaw, bypassRaw, annRaw, gc.SupportInvite, gc.BotInvite)
 }
 
 func (s *Store) HasAnnouncedGuild(guildID string) bool {
@@ -261,7 +261,8 @@ func (s *Store) GetGuild(guildID string) *GuildConfig {
 		DailyKickLimit:      5,
 		DailyTimeoutLimit:   10,
 		AutoVerifyStaff:     true,
-		RateLimitMode:       "normal",
+		RateLimitMode:         "normal",
+		ChannelStatusInterval: 60,
 	}
 
 	if s.Pool != nil {
@@ -307,7 +308,7 @@ func (s *Store) SaveGuild(g *GuildConfig) {
 			welcome_channel, welcome_message, welcome_image, welcome_dm,
 			goodbye_channel, goodbye_message, invite_tracking_channel, drag_me_enabled, afk_channel, temp_vc_trigger, temp_vc_category,
 			mention_dm, nick_prefix, nick_suffix, common_role, admin_approval_role,
-			ban_log_channel, role_log_channel, vc_log_channel, msg_log_channel, server_log_channel,
+			ban_log_channel, role_log_channel, vc_log_channel, msg_log_channel, server_log_channel, channel_status_channel, channel_status_msg_id, channel_status_interval,
 			ticket_category, ticket_staff_role, ticket_one_per_user,
 			sec_badwords, badwords_list, sec_badwords_ai, badwords_timeout_min, badwords_violation_at,
 			sec_bot_protection, allowed_bots, bot_timeout_min, sec_url_protection, allowed_url_channels, url_timeout_min,
@@ -320,7 +321,7 @@ func (s *Store) SaveGuild(g *GuildConfig) {
 			$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
 			$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,
 			$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,
-			$63,$64,$65,$66,$67,$68,$69,$70,NOW()
+			$63,$64,$65,$66,$67,$68,$69,$70,$71,$72,$73,NOW()
 		)
 		ON CONFLICT (guild_id) DO UPDATE SET
 			prefix=EXCLUDED.prefix, password_hash=EXCLUDED.password_hash, failed_attempts=EXCLUDED.failed_attempts,
@@ -331,7 +332,7 @@ func (s *Store) SaveGuild(g *GuildConfig) {
 			temp_vc_trigger=EXCLUDED.temp_vc_trigger, temp_vc_category=EXCLUDED.temp_vc_category, mention_dm=EXCLUDED.mention_dm,
 			nick_prefix=EXCLUDED.nick_prefix, nick_suffix=EXCLUDED.nick_suffix, common_role=EXCLUDED.common_role, admin_approval_role=EXCLUDED.admin_approval_role,
 			ban_log_channel=EXCLUDED.ban_log_channel, role_log_channel=EXCLUDED.role_log_channel, vc_log_channel=EXCLUDED.vc_log_channel,
-			msg_log_channel=EXCLUDED.msg_log_channel, server_log_channel=EXCLUDED.server_log_channel,
+			msg_log_channel=EXCLUDED.msg_log_channel, server_log_channel=EXCLUDED.server_log_channel, channel_status_channel=EXCLUDED.channel_status_channel, channel_status_msg_id=EXCLUDED.channel_status_msg_id, channel_status_interval=EXCLUDED.channel_status_interval, channel_status_channel, channel_status_msg_id, channel_status_interval,
 			ticket_category=EXCLUDED.ticket_category, ticket_staff_role=EXCLUDED.ticket_staff_role, ticket_one_per_user=EXCLUDED.ticket_one_per_user,
 			sec_badwords=EXCLUDED.sec_badwords, badwords_list=EXCLUDED.badwords_list, sec_badwords_ai=EXCLUDED.sec_badwords_ai,
 			badwords_timeout_min=EXCLUDED.badwords_timeout_min, badwords_violation_at=EXCLUDED.badwords_violation_at,
@@ -351,7 +352,7 @@ func (s *Store) SaveGuild(g *GuildConfig) {
 		g.WelcomeChannel, g.WelcomeMessage, g.WelcomeImage, g.WelcomeDM,
 		g.GoodbyeChannel, g.GoodbyeMessage, g.InviteTrackingChannel, g.DragMeEnabled, g.AFKChannel, g.TempVCTrigger, g.TempVCCategory,
 		g.MentionDM, g.NickPrefix, g.NickSuffix, g.CommonRole, g.AdminApprovalRole,
-		g.BanLogChannel, g.RoleLogChannel, g.VCLogChannel, g.MsgLogChannel, g.ServerLogChannel,
+		g.BanLogChannel, g.RoleLogChannel, g.VCLogChannel, g.MsgLogChannel, g.ServerLogChannel, g.ChannelStatusChannel, g.ChannelStatusMsgID, g.ChannelStatusInterval,
 		g.TicketCategory, g.TicketStaffRole, g.TicketOnePerUser,
 		g.SecBadWords, bw, g.SecBadWordsAI, g.BadWordsTimeoutMin, g.BadWordsViolationAt,
 		g.SecBotProtection, ab, g.BotTimeoutMin, g.SecURLProtection, au, g.URLTimeoutMin,
