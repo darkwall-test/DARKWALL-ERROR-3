@@ -40,6 +40,27 @@ func replyV2AutoDelete(s *discordgo.Session, m *discordgo.MessageCreate, title, 
 	}
 }
 
+func fetchGuildFallback(s *discordgo.Session, guildID string) *discordgo.Guild {
+	if g, err := s.State.Guild(guildID); err == nil && g != nil {
+		return g
+	}
+	g, err := s.Guild(guildID)
+	if err != nil || g == nil {
+		return nil
+	}
+	if len(g.Channels) == 0 {
+		if chs, err := s.GuildChannels(guildID); err == nil {
+			g.Channels = chs
+		}
+	}
+	if len(g.Members) == 0 {
+		if mems, err := s.GuildMembers(guildID, "", 100); err == nil {
+			g.Members = mems
+		}
+	}
+	return g
+}
+
 func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store *database.Store, sec *security.Engine, cfg *config.Config) {
 	if m.Author == nil || m.Author.Bot {
 		return
@@ -47,14 +68,17 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 
 	isDM := m.GuildID == ""
 	prefix := "!"
+	var gCfg *database.GuildConfig
 	if !isDM {
 		for _, bUser := range store.Global.BlacklistedUsers {
 			if m.Author.ID == bUser && m.Author.ID != cfg.BotOwnerID {
 				return
 			}
 		}
-		g := store.GetGuild(m.GuildID)
-		prefix = g.Prefix
+		gCfg = store.GetGuild(m.GuildID)
+		if strings.TrimSpace(gCfg.Prefix) != "" {
+			prefix = gCfg.Prefix
+		}
 	}
 
 	if isDM {
@@ -91,12 +115,16 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		return
 	}
 
-	if !strings.HasPrefix(m.Content, prefix) {
-		if len(m.Mentions) > 0 && m.Mentions[0].ID == s.State.User.ID && len(strings.Fields(m.Content)) == 1 {
-			guild, err := s.State.Guild(m.GuildID)
-	if err != nil || guild == nil {
-		guild, _ = s.Guild(m.GuildID)
+	usedPrefix := ""
+	if strings.HasPrefix(m.Content, prefix) {
+		usedPrefix = prefix
+	} else if prefix != "!" && strings.HasPrefix(m.Content, "!") {
+		usedPrefix = "!"
 	}
+
+	if usedPrefix == "" {
+		if s.State.User != nil && len(m.Mentions) > 0 && m.Mentions[0].ID == s.State.User.ID && len(strings.Fields(m.Content)) == 1 {
+			guild := fetchGuildFallback(s, m.GuildID)
 			guildOwner := ""
 			if guild != nil {
 				guildOwner = guild.OwnerID
@@ -108,17 +136,14 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		return
 	}
 
-	parts := strings.Fields(strings.TrimPrefix(m.Content, prefix))
+	parts := strings.Fields(strings.TrimPrefix(m.Content, usedPrefix))
 	if len(parts) == 0 {
 		return
 	}
 	cmd := strings.ToLower(parts[0])
 	args := parts[1:]
 
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil || guild == nil {
-		guild, _ = s.Guild(m.GuildID)
-	}
+	guild := fetchGuildFallback(s, m.GuildID)
 	guildName := "This Server"
 	guildOwner := ""
 	if guild != nil {
@@ -178,7 +203,7 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 	case "ping", "p":
 		replyV2AutoDelete(s, m, ui.E("dw_dot")+" DARKWALL Latency", fmt.Sprintf("**Gateway Ping:** `%dms`\n**Engine:** Go Native Concurrency", s.HeartbeatLatency().Milliseconds()), ui.ColorGraphite, isServerOwner)
 	case "serverinfo", "si":
-		if gObj, err := s.Guild(m.GuildID); err == nil {
+		if gObj, err := s.Guild(m.GuildID); err == nil && gObj != nil {
 			replyV2AutoDelete(s, m, ui.E("dw_logs")+" "+gObj.Name, fmt.Sprintf("**Owner:** <@%s>\n**Members:** `%d`\n**Roles:** `%d`\n**ID:** `%s`", gObj.OwnerID, gObj.MemberCount, len(gObj.Roles), gObj.ID), ui.ColorGraphite, isServerOwner)
 		}
 	case "userinfo", "ui":
@@ -195,24 +220,31 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 		}
 		replyV2AutoDelete(s, m, ui.E("dw_bot")+" "+target.Username+"'s Avatar", fmt.Sprintf("[Open Full Resolution Avatar](%s)", target.AvatarURL("1024")), ui.ColorGraphite, isServerOwner)
 	case "admins", "adm":
-		if guild != nil {
-			var admins []string
-			for _, mem := range guild.Members {
-				if mem.User.Bot {
-					continue
-				}
-				perms, _ := s.UserChannelPermissions(mem.User.ID, m.ChannelID)
-				if perms&discordgo.PermissionAdministrator != 0 {
-					admins = append(admins, fmt.Sprintf("- <@%s>", mem.User.ID))
-				}
-			}
-			if len(admins) == 0 {
-				admins = []string{"No cached human admins found."}
-			}
-			replyV2AutoDelete(s, m, ui.E("dw_shield")+" Server Administrators", strings.Join(admins, "\n"), ui.ColorGraphite, isServerOwner)
+		mems, err := s.GuildMembers(m.GuildID, "", 100)
+		if err != nil && guild != nil {
+			mems = guild.Members
 		}
+		var admins []string
+		for _, mem := range mems {
+			if mem.User == nil || mem.User.Bot {
+				continue
+			}
+			perms, pErr := s.UserChannelPermissions(mem.User.ID, m.ChannelID)
+			if pErr == nil && (perms&discordgo.PermissionAdministrator != 0 || mem.User.ID == guildOwner) {
+				admins = append(admins, fmt.Sprintf("- <@%s>", mem.User.ID))
+			}
+		}
+		if len(admins) == 0 {
+			if guildOwner != "" {
+				admins = []string{fmt.Sprintf("- <@%s> (Server Owner)", guildOwner)}
+			} else {
+				admins = []string{"No administrators found."}
+			}
+		}
+		replyV2AutoDelete(s, m, ui.E("dw_shield")+" Server Administrators", strings.Join(admins, "\n"), ui.ColorGraphite, isServerOwner)
 	case "clear", "cl":
 		if !hasPerm(s, m.Author.ID, m.ChannelID, cfg.BotOwnerID, discordgo.PermissionManageMessages) {
+			replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Manage Messages** permission to use `!clear`.", ui.ColorAlertRed, isServerOwner)
 			return
 		}
 		amt := 10
@@ -221,33 +253,43 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 				amt = n
 			}
 		}
-		if msgs, err := s.ChannelMessages(m.ChannelID, amt, m.ID, "", ""); err == nil {
+		if msgs, err := s.ChannelMessages(m.ChannelID, amt, m.ID, "", ""); err == nil && len(msgs) > 0 {
 			var ids []string
 			for _, msg := range msgs {
 				ids = append(ids, msg.ID)
 			}
-			_ = s.ChannelMessagesBulkDelete(m.ChannelID, ids)
+			if len(ids) == 1 {
+				_ = s.ChannelMessageDelete(m.ChannelID, ids[0])
+			} else {
+				_ = s.ChannelMessagesBulkDelete(m.ChannelID, ids)
+			}
 			replyV2AutoDelete(s, m, ui.E("dw_shield")+" Messages Purged", fmt.Sprintf("Cleared `%d` messages.", len(ids)), ui.ColorEmerald, isServerOwner)
 		}
 	case "serverlock", "sl", "lockdown":
 		if !hasPerm(s, m.Author.ID, m.ChannelID, cfg.BotOwnerID, discordgo.PermissionManageChannels) {
+			replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Manage Channels** permission to lock the server.", ui.ColorAlertRed, isServerOwner)
 			return
 		}
-		channels, _ := s.GuildChannels(m.GuildID)
-		for _, ch := range channels {
-			if ch.Type == discordgo.ChannelTypeGuildText {
-				_ = s.ChannelPermissionSet(ch.ID, m.GuildID, discordgo.PermissionOverwriteTypeRole, 0, discordgo.PermissionSendMessages)
+		channels, err := s.GuildChannels(m.GuildID)
+		if err == nil {
+			for _, ch := range channels {
+				if ch.Type == discordgo.ChannelTypeGuildText {
+					_ = s.ChannelPermissionSet(ch.ID, m.GuildID, discordgo.PermissionOverwriteTypeRole, 0, discordgo.PermissionSendMessages)
+				}
 			}
 		}
 		replyV2AutoDelete(s, m, ui.E("dw_block")+" SERVER LOCKDOWN ACTIVATED", "All text channels locked.", ui.ColorAlertRed, isServerOwner)
 	case "unlock", "ul", "serverunlock":
 		if !hasPerm(s, m.Author.ID, m.ChannelID, cfg.BotOwnerID, discordgo.PermissionManageChannels) {
+			replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Manage Channels** permission to unlock the server.", ui.ColorAlertRed, isServerOwner)
 			return
 		}
-		channels, _ := s.GuildChannels(m.GuildID)
-		for _, ch := range channels {
-			if ch.Type == discordgo.ChannelTypeGuildText {
-				_ = s.ChannelPermissionSet(ch.ID, m.GuildID, discordgo.PermissionOverwriteTypeRole, discordgo.PermissionSendMessages, 0)
+		channels, err := s.GuildChannels(m.GuildID)
+		if err == nil {
+			for _, ch := range channels {
+				if ch.Type == discordgo.ChannelTypeGuildText {
+					_ = s.ChannelPermissionSet(ch.ID, m.GuildID, discordgo.PermissionOverwriteTypeRole, discordgo.PermissionSendMessages, 0)
+				}
 			}
 		}
 		replyV2AutoDelete(s, m, ui.E("dw_shield")+" SERVER UNLOCKED", "Channel messaging permissions restored.", ui.ColorEmerald, isServerOwner)
@@ -274,10 +316,14 @@ func HandlePrefixCommand(s *discordgo.Session, m *discordgo.MessageCreate, store
 	case "moveall", "mva":
 		if len(args) > 0 {
 			massVoiceMove(s, m, cfg.BotOwnerID, args[0], true, isServerOwner)
+		} else {
+			replyV2AutoDelete(s, m, ui.E("dw_bot")+" Usage", "`!moveall <channel_id>`", ui.ColorGraphite, isServerOwner)
 		}
 	case "movevc", "mvv":
 		if len(args) > 0 {
 			massVoiceMove(s, m, cfg.BotOwnerID, args[0], false, isServerOwner)
+		} else {
+			replyV2AutoDelete(s, m, ui.E("dw_bot")+" Usage", "`!movevc <channel_id>`", ui.ColorGraphite, isServerOwner)
 		}
 	case "vcinfo", "vci", "vcstatus", "vcs":
 		if guild != nil {
@@ -290,11 +336,17 @@ func hasPerm(s *discordgo.Session, userID, channelID, ownerID string, perm int64
 	if userID == ownerID {
 		return true
 	}
+	if gObj, err := s.State.Guild(s.State.User.ID); err == nil && gObj != nil && gObj.OwnerID == userID {
+		return true
+	}
 	p, err := s.UserChannelPermissions(userID, channelID)
 	return err == nil && (p&perm != 0 || p&discordgo.PermissionAdministrator != 0)
 }
 
 func findUserVC(guild *discordgo.Guild, userID string) string {
+	if guild == nil {
+		return ""
+	}
 	for _, vs := range guild.VoiceStates {
 		if vs.UserID == userID {
 			return vs.ChannelID
@@ -304,8 +356,8 @@ func findUserVC(guild *discordgo.Guild, userID string) string {
 }
 
 func handleBotMentionVC(s *discordgo.Session, m *discordgo.MessageCreate, isServerOwner bool) {
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil {
+	guild := fetchGuildFallback(s, m.GuildID)
+	if guild == nil {
 		return
 	}
 	if findUserVC(guild, s.State.User.ID) != "" {
@@ -323,10 +375,11 @@ func handleBotMentionVC(s *discordgo.Session, m *discordgo.MessageCreate, isServ
 
 func massVoiceModify(s *discordgo.Session, m *discordgo.MessageCreate, ownerID string, setMute, muteVal, setDeaf, deafVal, isServerOwner bool) {
 	if !hasPerm(s, m.Author.ID, m.ChannelID, ownerID, discordgo.PermissionVoiceMuteMembers) {
+		replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Mute Members** permission.", ui.ColorAlertRed, isServerOwner)
 		return
 	}
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil {
+	guild := fetchGuildFallback(s, m.GuildID)
+	if guild == nil {
 		return
 	}
 	count := 0
@@ -344,10 +397,11 @@ func massVoiceModify(s *discordgo.Session, m *discordgo.MessageCreate, ownerID s
 
 func singleVoiceModify(s *discordgo.Session, m *discordgo.MessageCreate, ownerID string, setMute, muteVal, setDeaf, deafVal, isServerOwner bool) {
 	if !hasPerm(s, m.Author.ID, m.ChannelID, ownerID, discordgo.PermissionVoiceMuteMembers) {
+		replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Mute Members** permission.", ui.ColorAlertRed, isServerOwner)
 		return
 	}
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil {
+	guild := fetchGuildFallback(s, m.GuildID)
+	if guild == nil {
 		return
 	}
 	targetVC := findUserVC(guild, m.Author.ID)
@@ -372,10 +426,11 @@ func singleVoiceModify(s *discordgo.Session, m *discordgo.MessageCreate, ownerID
 
 func massVoiceDisconnect(s *discordgo.Session, m *discordgo.MessageCreate, ownerID string, allServer, isServerOwner bool) {
 	if !hasPerm(s, m.Author.ID, m.ChannelID, ownerID, discordgo.PermissionVoiceMoveMembers) {
+		replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Move Members** permission.", ui.ColorAlertRed, isServerOwner)
 		return
 	}
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil {
+	guild := fetchGuildFallback(s, m.GuildID)
+	if guild == nil {
 		return
 	}
 	targetVC := findUserVC(guild, m.Author.ID)
@@ -391,11 +446,12 @@ func massVoiceDisconnect(s *discordgo.Session, m *discordgo.MessageCreate, owner
 
 func massVoiceMove(s *discordgo.Session, m *discordgo.MessageCreate, ownerID, destChannelID string, allServer, isServerOwner bool) {
 	if !hasPerm(s, m.Author.ID, m.ChannelID, ownerID, discordgo.PermissionVoiceMoveMembers) {
+		replyV2AutoDelete(s, m, ui.E("dw_block")+" Missing Permission", "You need **Move Members** permission.", ui.ColorAlertRed, isServerOwner)
 		return
 	}
 	destChannelID = strings.Trim(destChannelID, "<#>")
-	guild, err := s.State.Guild(m.GuildID)
-	if err != nil {
+	guild := fetchGuildFallback(s, m.GuildID)
+	if guild == nil {
 		return
 	}
 	targetVC := findUserVC(guild, m.Author.ID)
