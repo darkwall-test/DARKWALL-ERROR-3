@@ -14,6 +14,13 @@ func capFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+func IconPrefix(name string) string {
+	if ic := E(name); ic != "" {
+		return ic + " "
+	}
+	return ""
+}
+
 func iconPrefix(name string) string {
 	if ic := E(name); ic != "" {
 		return ic + " "

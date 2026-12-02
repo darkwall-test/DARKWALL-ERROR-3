@@ -1088,7 +1088,7 @@ func handleComponent(s *discordgo.Session, i *RawInteraction, store *database.St
 		_, _ = ui.SendV2ChannelMessage(s.Token, i.ChannelID, []interface{}{
 			ui.Container(ui.ColorGraphite,
 				ui.Text(ui.HeaderLine("VERIFICATION")),
-				ui.Text(fmt.Sprintf("## %sServer Verification\nPress **Verify** below to confirm you are human and unlock the server.", iconPrefix("dw_shield"))),
+				ui.Text(fmt.Sprintf("## %sServer Verification\nPress **Verify** below to confirm you are human and unlock the server.", ui.IconPrefix("dw_shield"))),
 				ui.Sep(true),
 				ui.Row(ui.Btn("Verify", "verify_member_btn", ui.BtnSuccess, "dw_shield")),
 			),
@@ -1148,7 +1148,7 @@ func handleComponent(s *discordgo.Session, i *RawInteraction, store *database.St
 		_, _ = ui.SendV2ChannelMessage(s.Token, i.ChannelID, []interface{}{
 			ui.Container(ui.ColorGraphite,
 				ui.Text(ui.HeaderLine("SUPPORT")),
-				ui.Text(fmt.Sprintf("## %sSupport Tickets\nNeed help from staff? Press **Open Ticket** below to create a private support channel.", iconPrefix("dw_database"))),
+				ui.Text(fmt.Sprintf("## %sSupport Tickets\nNeed help from staff? Press **Open Ticket** below to create a private support channel.", ui.IconPrefix("dw_database"))),
 				ui.Sep(true),
 				ui.Row(ui.Btn("Open Ticket", "ticket_open_btn", ui.BtnSuccess, "dw_database")),
 			),
