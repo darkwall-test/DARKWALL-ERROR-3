@@ -139,5 +139,5 @@ CREATE TABLE IF NOT EXISTS guild_backups (
     backup_name TEXT NOT NULL,
     snapshot JSONB NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
-    CONSTRAINT uq_guild_backup_slot UNIQUE (guild_id, slot)
+    UNIQUE (guild_id, slot)
 );
