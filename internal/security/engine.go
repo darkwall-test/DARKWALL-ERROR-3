@@ -24,11 +24,8 @@ type Engine struct {
 	nukeTracker  map[string][]time.Time
 	msgTimes     map[string][]time.Time
 	joinTracker  map[string][]time.Time
-	badWordWarns map[string]int
-	userWarns    map[string]int
 	modDaily     map[string]int
 	tempVCs      map[string]bool
-	openTickets  map[string]string
 }
 
 func NewEngine(store *database.Store, ownerID, managedAIKey string) *Engine {
@@ -39,46 +36,8 @@ func NewEngine(store *database.Store, ownerID, managedAIKey string) *Engine {
 		nukeTracker:  make(map[string][]time.Time),
 		msgTimes:     make(map[string][]time.Time),
 		joinTracker:  make(map[string][]time.Time),
-		badWordWarns: make(map[string]int),
-		userWarns:    make(map[string]int),
 		modDaily:     make(map[string]int),
 		tempVCs:      make(map[string]bool),
-		openTickets:  make(map[string]string),
-	}
-}
-
-func (e *Engine) AddWarning(guildID, userID, reason string) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.userWarns[guildID+":"+userID]++
-	return e.userWarns[guildID+":"+userID]
-}
-
-func (e *Engine) ClearWarnings(guildID, userID string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	delete(e.userWarns, guildID+":"+userID)
-}
-
-func (e *Engine) GetOpenTicket(guildID, userID string) string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.openTickets[guildID+":"+userID]
-}
-
-func (e *Engine) SetOpenTicket(guildID, userID, channelID string) {
-	e.mu.Lock()
-	e.openTickets[guildID+":"+userID] = channelID
-	e.mu.Unlock()
-}
-
-func (e *Engine) ClearTicketByChannel(channelID string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for k, ch := range e.openTickets {
-		if ch == channelID {
-			delete(e.openTickets, k)
-		}
 	}
 }
 
@@ -148,7 +107,7 @@ func (e *Engine) LogSecurityEvent(s *discordgo.Session, g *database.GuildConfig,
 	if g.ServerLogChannel == "" {
 		return
 	}
-	_, _ = ui.SendV2ChannelMessage(s.Token, g.ServerLogChannel, ui.BuildStatusCardV2(title, desc, color))
+	_ = ui.SendV2ChannelMessage(s.Token, g.ServerLogChannel, ui.BuildStatusCardV2(title, desc, color))
 }
 
 func (e *Engine) CheckHierarchyLimit(s *discordgo.Session, guildID, modID, action string) (bool, string) {
@@ -181,7 +140,7 @@ func (e *Engine) CheckHierarchyLimit(s *discordgo.Session, guildID, modID, actio
 		e.mu.Unlock()
 		if guild != nil {
 			if dm, err := s.UserChannelCreate(guild.OwnerID); err == nil {
-				_, _ = ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildStatusCardV2(
+				_ = ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildStatusCardV2(
 					ui.E("dw_clock")+" Hierarchy Shield — Daily Limit Reached",
 					fmt.Sprintf("Moderator <@%s> hit their daily `%s` cap (`%d/%d`) in **%s**.", modID, action, current, limit, guild.Name),
 					ui.ColorGraphite,
@@ -208,30 +167,6 @@ func normalizeObfuscatedText(input string) string {
 		"*", "", ".", "", "-", "", "_", "", " ", "",
 	)
 	return replacer.Replace(strings.ToLower(input))
-}
-
-func (e *Engine) applyBadWordPenalty(s *discordgo.Session, g *database.GuildConfig, m *discordgo.MessageCreate, reason string) {
-	_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
-	threshold := g.BadWordsViolationAt
-	if threshold < 1 {
-		threshold = 1
-	}
-	key := m.GuildID + ":" + m.Author.ID
-	e.mu.Lock()
-	e.badWordWarns[key]++
-	warns := e.badWordWarns[key]
-	if warns >= threshold {
-		e.badWordWarns[key] = 0
-	}
-	e.mu.Unlock()
-
-	if warns >= threshold {
-		until := time.Now().Add(time.Duration(g.BadWordsTimeoutMin) * time.Minute)
-		_ = s.GuildMemberTimeout(m.GuildID, m.Author.ID, &until)
-		e.LogSecurityEvent(s, g, ui.E("dw_block")+" "+reason, fmt.Sprintf("Timed out <@%s> for `%dm` (`%d/%d` violations).", m.Author.ID, g.BadWordsTimeoutMin, warns, threshold), ui.ColorGraphite)
-	} else {
-		e.LogSecurityEvent(s, g, ui.E("dw_block")+" "+reason+" (Warning)", fmt.Sprintf("Deleted message from <@%s> (`%d/%d` warnings).", m.Author.ID, warns, threshold), ui.ColorGraphite)
-	}
 }
 
 func (e *Engine) InspectMessage(s *discordgo.Session, m *discordgo.MessageCreate) bool {
@@ -283,13 +218,15 @@ func (e *Engine) InspectMessage(s *discordgo.Session, m *discordgo.MessageCreate
 	if g.SecBadWords {
 		lower := strings.ToLower(m.Content)
 		normalized := normalizeObfuscatedText(m.Content)
+		until := time.Now().Add(time.Duration(g.BadWordsTimeoutMin) * time.Minute)
 		for _, bad := range g.BadWordsList {
 			b := strings.ToLower(strings.TrimSpace(bad))
 			if b == "" {
 				continue
 			}
 			if strings.Contains(lower, b) || strings.Contains(normalized, normalizeObfuscatedText(b)) {
-				e.applyBadWordPenalty(s, g, m, "Bad Words Protection")
+				_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
+				_ = s.GuildMemberTimeout(m.GuildID, m.Author.ID, &until)
 				return true
 			}
 		}
@@ -300,7 +237,9 @@ func (e *Engine) InspectMessage(s *discordgo.Session, m *discordgo.MessageCreate
 				activeKey = e.ManagedAIKey
 			}
 			if activeKey != "" && CheckAIModeration(activeKey, m.Content) {
-				e.applyBadWordPenalty(s, g, m, "AI Abuse Filter")
+				_ = s.ChannelMessageDelete(m.ChannelID, m.ID)
+				_ = s.GuildMemberTimeout(m.GuildID, m.Author.ID, &until)
+				e.LogSecurityEvent(s, g, ui.E("dw_ai")+" AI Abuse Filter Triggered", fmt.Sprintf("Blocked disguised toxicity from <@%s>.", m.Author.ID), ui.ColorGraphite)
 				return true
 			}
 		}
@@ -379,7 +318,7 @@ func (e *Engine) InspectMemberJoin(s *discordgo.Session, m *discordgo.GuildMembe
 		if joinRate >= g.RaidJoinThreshold || isBrandNew {
 			_ = s.GuildMemberMute(m.GuildID, m.User.ID, true)
 			if dm, err := s.UserChannelCreate(m.User.ID); err == nil {
-				_, _ = ui.SendV2ChannelMessage(s.Token, dm.ID, []interface{}{
+				_ = ui.SendV2ChannelMessage(s.Token, dm.ID, []interface{}{
 					ui.Container(ui.ColorGraphite,
 						ui.Text(ui.HeaderLine("ANTI-RAID")),
 						ui.Text(fmt.Sprintf("## %s DARKWALL Anti-Raid Quarantine\nUnusual join activity detected. Click below to prove you are human and unmute yourself.", ui.E("dw_shield"))),
@@ -402,13 +341,7 @@ func (e *Engine) InspectMemberJoin(s *discordgo.Session, m *discordgo.GuildMembe
 
 	if g.WelcomeChannel != "" {
 		msgText := strings.ReplaceAll(g.WelcomeMessage, "{member}", fmt.Sprintf("<@%s>", m.User.ID))
-		_, _ = ui.SendV2ChannelMessage(s.Token, g.WelcomeChannel, ui.BuildStatusCardV2(ui.E("dw_dot")+" Welcome!", msgText, ui.ColorGraphite))
-	}
-
-	if g.InviteTrackingChannel != "" {
-		created, _ := discordgo.SnowflakeTimestamp(m.User.ID)
-		desc := fmt.Sprintf("**Member:** <@%s> (`%s`)\n**Account Created:** <t:%d:R>", m.User.ID, m.User.ID, created.Unix())
-		_, _ = ui.SendV2ChannelMessage(s.Token, g.InviteTrackingChannel, ui.BuildStatusCardV2(ui.E("dw_link")+" Member Joined", desc, ui.ColorGraphite))
+		_ = ui.SendV2ChannelMessage(s.Token, g.WelcomeChannel, ui.BuildStatusCardV2(ui.E("dw_dot")+" Welcome!", msgText, ui.ColorGraphite))
 	}
 }
 

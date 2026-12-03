@@ -1,8 +1,10 @@
 FROM golang:1.22-alpine AS builder
 WORKDIR /app
-RUN apk add --no-cache git ca-certificates
+RUN apk add --no-cache ca-certificates
+COPY go.mod ./
+RUN go mod download
 COPY . .
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o darkwall ./cmd/bot
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o darkwall ./cmd/bot
 
 FROM alpine:3.20
 WORKDIR /app

@@ -8,19 +8,18 @@ import (
 var (
 	emojiMu  sync.RWMutex
 	emojiMap = map[string]string{
-		"dw_shield":   "",
-		"dw_ai":       "",
-		"dw_database": "",
-		"dw_block":    "",
-		"dw_bot":      "",
-		"dw_check":    "",
-		"dw_logs":     "",
-		"dw_settings": "",
-		"dw_clock":    "",
-		"dw_dot":      "",
-		"dw_off":      "",
-		"dw_link":     "",
-		"dw_crown":    "",
+		"dw_shield":   "▪",
+		"dw_ai":       "▪",
+		"dw_database": "▪",
+		"dw_block":    "▪",
+		"dw_bot":      "▪",
+		"dw_logs":     "▪",
+		"dw_settings": "▪",
+		"dw_clock":    "▪",
+		"dw_dot":      "▪",
+		"dw_off":      "▪",
+		"dw_link":     "▪",
+		"dw_crown":    "▪",
 	}
 )
 
@@ -33,7 +32,10 @@ func SetEmoji(name, formatted string) {
 func E(name string) string {
 	emojiMu.RLock()
 	defer emojiMu.RUnlock()
-	return emojiMap[name]
+	if val, ok := emojiMap[name]; ok {
+		return val
+	}
+	return "▪"
 }
 
 type V2Emoji struct {
@@ -45,12 +47,12 @@ type V2Emoji struct {
 func V2Icon(name string) *V2Emoji {
 	raw := E(name)
 	if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
-		return nil
+		return &V2Emoji{Name: "▪"}
 	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(raw, "<"), ">")
 	parts := strings.Split(inner, ":")
-	if len(parts) != 3 || parts[2] == "" {
-		return nil
+	if len(parts) != 3 {
+		return &V2Emoji{Name: "▪"}
 	}
 	return &V2Emoji{
 		Name:     parts[1],

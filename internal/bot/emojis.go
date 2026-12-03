@@ -31,7 +31,6 @@ func (b *DarkwallBot) SyncApplicationEmojis() {
 	req.Header.Set("Authorization", "Bot "+b.Cfg.DiscordToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		log.Printf("[EMOJI SYNC ERROR] %v", err)
 		return
 	}
 	defer resp.Body.Close()
@@ -66,8 +65,7 @@ func (b *DarkwallBot) SyncApplicationEmojis() {
 			continue
 		}
 		name := strings.TrimSuffix(entry.Name(), ext)
-		if formatted, exists := existing[name]; exists {
-			ui.SetEmoji(name, formatted)
+		if _, exists := existing[name]; exists {
 			continue
 		}
 

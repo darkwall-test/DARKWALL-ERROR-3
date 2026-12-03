@@ -17,6 +17,14 @@ import (
 func main() {
 	cfg := config.Load()
 	store := database.NewStore(cfg.DatabaseURL)
+	// Environment values are useful defaults when the optional database is
+	// unavailable or the global-config row has not yet been customized.
+	if store.Global.SupportInvite == "" {
+		store.Global.SupportInvite = cfg.SupportServerInvite
+	}
+	if store.Global.BotInvite == "" {
+		store.Global.BotInvite = cfg.BotInviteURL
+	}
 
 	dwBot, err := bot.New(cfg, store)
 	if err != nil {

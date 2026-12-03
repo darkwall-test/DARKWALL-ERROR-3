@@ -2,8 +2,11 @@ CREATE TABLE IF NOT EXISTS bot_global_config (
     id INT PRIMARY KEY DEFAULT 1,
     maintenance_mode BOOLEAN DEFAULT FALSE,
     status_interval_sec INT DEFAULT 10,
-    status_presence TEXT DEFAULT 'dnd',
-    statuses JSONB DEFAULT '[]'::jsonb,
+    statuses JSONB DEFAULT '[
+        {"emoji": "🛡️", "text": "DARKWALL • SECURITY"},
+        {"emoji": "⚡", "text": "Guarding {servers} servers"},
+        {"emoji": "🔒", "text": "Dev: Error | /plans"}
+    ]'::jsonb,
     blacklisted_users JSONB DEFAULT '[]'::jsonb,
     blacklisted_guilds JSONB DEFAULT '[]'::jsonb,
     antinuke_bypass_guilds JSONB DEFAULT '[]'::jsonb,
@@ -13,7 +16,6 @@ CREATE TABLE IF NOT EXISTS bot_global_config (
 );
 
 ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS announced_guilds JSONB DEFAULT '[]'::jsonb;
-ALTER TABLE bot_global_config ADD COLUMN IF NOT EXISTS status_presence TEXT DEFAULT 'dnd';
 INSERT INTO bot_global_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS license_keys (
@@ -58,9 +60,6 @@ CREATE TABLE IF NOT EXISTS guild_configs (
     vc_log_channel TEXT DEFAULT '',
     msg_log_channel TEXT DEFAULT '',
     server_log_channel TEXT DEFAULT '',
-    channel_status_channel TEXT DEFAULT '',
-    channel_status_msg_id TEXT DEFAULT '',
-    channel_status_interval INT DEFAULT 60,
     ticket_category TEXT DEFAULT '',
     ticket_staff_role TEXT DEFAULT '',
     ticket_one_per_user BOOLEAN DEFAULT TRUE,
@@ -128,9 +127,6 @@ ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS raid_join_threshold INT DEFAU
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS raid_account_age_hr INT DEFAULT 1;
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS hierarchy_paused BOOLEAN DEFAULT FALSE;
 ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS auto_verify_staff BOOLEAN DEFAULT TRUE;
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_channel TEXT DEFAULT '';
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_msg_id TEXT DEFAULT '';
-ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS channel_status_interval INT DEFAULT 60;
 
 CREATE TABLE IF NOT EXISTS guild_backups (
     id SERIAL PRIMARY KEY,
@@ -139,5 +135,5 @@ CREATE TABLE IF NOT EXISTS guild_backups (
     backup_name TEXT NOT NULL,
     snapshot JSONB NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
-    UNIQUE (guild_id, slot)
+    UNIQUE(guild_id, slot)
 );

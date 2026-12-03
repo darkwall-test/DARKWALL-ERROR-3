@@ -12,7 +12,6 @@ type Config struct {
 	BotOwnerID          string
 	DatabaseURL         string
 	Port                string
-	DashboardURL        string
 	SupportServerInvite string
 	BotInviteURL        string
 	ManagedAIKey        string
@@ -60,7 +59,6 @@ func Load() *Config {
 		BotOwnerID:          ownerID,
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
 		Port:                port,
-		DashboardURL:        os.Getenv("DASHBOARD_URL"),
 		SupportServerInvite: os.Getenv("SUPPORT_SERVER_INVITE"),
 		BotInviteURL:        os.Getenv("BOT_INVITE_URL"),
 		ManagedAIKey:        os.Getenv("AI_API_KEY"),

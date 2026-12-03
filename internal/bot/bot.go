@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -59,7 +58,6 @@ func (b *DarkwallBot) Start() error {
 	}
 
 	go b.startStatusRotator()
-	go b.startChannelStatusUpdater()
 	return nil
 }
 
@@ -71,10 +69,6 @@ func (b *DarkwallBot) startStatusRotator() {
 		if interval < 5 {
 			interval = 10
 		}
-		presence := b.Store.Global.StatusPresence
-		if presence == "" {
-			presence = "dnd"
-		}
 		if len(statuses) > 0 {
 			item := statuses[idx%len(statuses)]
 			idx++
@@ -82,7 +76,7 @@ func (b *DarkwallBot) startStatusRotator() {
 			text := strings.ReplaceAll(item.Text, "{servers}", strconv.Itoa(serverCount))
 			statusLine := strings.TrimSpace(item.Emoji + " " + text)
 			_ = b.Session.UpdateStatusComplex(discordgo.UpdateStatusData{
-				Status:     presence,
+				Status:     "dnd",
 				Activities: []*discordgo.Activity{{Name: "Custom Status", Type: discordgo.ActivityTypeCustom, State: statusLine}},
 			})
 		}
@@ -95,17 +89,6 @@ func (b *DarkwallBot) registerHandlers() {
 
 	s.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
 		log.Printf("DARKWALL • SECURITY PRO V2 Online as %s | Developer: Error", r.User.String())
-	})
-
-	s.AddHandler(func(s *discordgo.Session, ic *discordgo.InteractionCreate) {
-		if ic == nil || ic.Interaction == nil {
-			return
-		}
-		rawBytes, err := json.Marshal(ic.Interaction)
-		if err != nil {
-			return
-		}
-		go commands.HandleRawInteraction(s, rawBytes, b.Store, b.Sec, b.Cfg)
 	})
 
 	s.AddHandler(func(s *discordgo.Session, g *discordgo.GuildCreate) {
@@ -127,22 +110,32 @@ func (b *DarkwallBot) registerHandlers() {
 		if !b.Store.HasAnnouncedGuild(g.ID) {
 			b.Store.MarkGuildAnnounced(g.ID)
 
-			if dm, err := s.UserChannelCreate(b.Cfg.BotOwnerID); err == nil {
-				desc := fmt.Sprintf("**Server:** %s (`%s`)\n**Server Owner:** <@%s> (`%s`)\n**Members:** `%d`\n**License Status:** `%s`",
-					g.Name, g.ID, g.OwnerID, g.OwnerID, g.MemberCount, strings.ToUpper(gc.PlanTier))
-				_, _ = ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildStatusCardV2(ui.E("dw_bot")+" DARKWALL Added to New Server", desc, ui.ColorGraphite))
+			botName := "DARKWALL"
+			if s.State != nil && s.State.User != nil && s.State.User.Username != "" {
+				botName = s.State.User.Username
 			}
 
+			// Notify the bot owner privately. A failed DM must not prevent the
+			// server owner notification or the normal guild setup flow.
+			if dm, err := s.UserChannelCreate(b.Cfg.BotOwnerID); err != nil {
+				log.Printf("[GUILD JOIN] Could not open bot-owner DM for guild %s: %v", g.ID, err)
+			} else if err := ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildOwnerGuildNoticeV2(g.Name, g.ID, g.OwnerID, botName, g.MemberCount)); err != nil {
+				log.Printf("[GUILD JOIN] Could not send bot-owner notice for guild %s: %v", g.ID, err)
+			}
+
+			// Send a clear welcome/setup DM to the actual server owner.
 			if g.OwnerID != "" && g.OwnerID != b.Cfg.BotOwnerID {
-				if ownerDM, err := s.UserChannelCreate(g.OwnerID); err == nil {
-					_, _ = ui.SendV2ChannelMessage(s.Token, ownerDM.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite, b.Cfg.DashboardURL))
+				if ownerDM, err := s.UserChannelCreate(g.OwnerID); err != nil {
+					log.Printf("[GUILD JOIN] Could not open server-owner DM for guild %s: %v", g.ID, err)
+				} else if err := ui.SendV2ChannelMessage(s.Token, ownerDM.ID, ui.BuildBotAddedV2(g.Name, botName, b.Cfg.BotOwnerID)); err != nil {
+					log.Printf("[GUILD JOIN] Could not send server-owner welcome for guild %s: %v", g.ID, err)
 				}
 			}
 
 			if licensed, _ := b.Store.IsGuildLicensed(g.ID, g.OwnerID, b.Cfg.BotOwnerID); !licensed {
 				for _, ch := range g.Channels {
 					if ch.Type == discordgo.ChannelTypeGuildText {
-						if _, err := ui.SendV2ChannelMessage(s.Token, ch.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite, b.Cfg.DashboardURL)); err == nil {
+						if err := ui.SendV2ChannelMessage(s.Token, ch.ID, ui.BuildLockedV2(g.Name, b.Cfg.BotOwnerID, b.Store.Global.SupportInvite)); err == nil {
 							break
 						}
 					}
@@ -159,19 +152,6 @@ func (b *DarkwallBot) registerHandlers() {
 			if b.Sec.InspectMessage(s, m) {
 				return
 			}
-			g := b.Store.GetGuild(m.GuildID)
-			if g.MentionDM && len(m.Mentions) > 0 {
-				link := fmt.Sprintf("https://discord.com/channels/%s/%s/%s", m.GuildID, m.ChannelID, m.ID)
-				for _, u := range m.Mentions {
-					if u.Bot || u.ID == m.Author.ID {
-						continue
-					}
-					if dm, err := s.UserChannelCreate(u.ID); err == nil {
-						desc := fmt.Sprintf("**Mentioned by:** <@%s>\n**Channel:** <#%s>\n[Jump to Message](%s)", m.Author.ID, m.ChannelID, link)
-						_, _ = ui.SendV2ChannelMessage(s.Token, dm.ID, ui.BuildStatusCardV2(ui.E("dw_ai")+" You Were Mentioned", desc, ui.ColorGraphite))
-					}
-				}
-			}
 		}
 		commands.HandlePrefixCommand(s, m, b.Store, b.Sec, b.Cfg)
 	})
@@ -183,8 +163,12 @@ func (b *DarkwallBot) registerHandlers() {
 		g := b.Store.GetGuild(m.GuildID)
 		if g.MsgLogChannel != "" {
 			desc := fmt.Sprintf("**Author:** <@%s>\n**Channel:** <#%s>\n**Content:** %s", m.BeforeDelete.Author.ID, m.ChannelID, m.BeforeDelete.Content)
-			_, _ = ui.SendV2ChannelMessage(s.Token, g.MsgLogChannel, ui.BuildStatusCardV2(ui.E("dw_logs")+" Message Deleted", desc, ui.ColorGraphite))
+			_ = ui.SendV2ChannelMessage(s.Token, g.MsgLogChannel, ui.BuildStatusCardV2(ui.E("dw_logs")+" Message Deleted", desc, ui.ColorGraphite))
 		}
+	})
+
+	s.AddHandler(func(s *discordgo.Session, i *discordgo.InteractionCreate) {
+		commands.HandleInteraction(s, i, b.Store, b.Sec, b.Cfg)
 	})
 
 	s.AddHandler(func(s *discordgo.Session, m *discordgo.GuildMemberAdd) {
@@ -195,24 +179,16 @@ func (b *DarkwallBot) registerHandlers() {
 		g := b.Store.GetGuild(m.GuildID)
 		if g.GoodbyeChannel != "" {
 			txt := strings.ReplaceAll(g.GoodbyeMessage, "{member}", m.User.Username)
-			_, _ = ui.SendV2ChannelMessage(s.Token, g.GoodbyeChannel, ui.BuildStatusCardV2(ui.E("dw_off")+" Member Left", txt, ui.ColorGraphite))
+			_ = ui.SendV2ChannelMessage(s.Token, g.GoodbyeChannel, ui.BuildStatusCardV2(ui.E("dw_off")+" Member Left", txt, ui.ColorGraphite))
 		}
 	})
 
 	s.AddHandler(func(s *discordgo.Session, vs *discordgo.VoiceStateUpdate) {
 		g := b.Store.GetGuild(vs.GuildID)
-		if g.VCLogChannel != "" {
-			if vs.BeforeUpdate == nil && vs.ChannelID != "" {
-				_, _ = ui.SendV2ChannelMessage(s.Token, g.VCLogChannel, ui.BuildStatusCardV2(ui.E("dw_bot")+" Voice Joined", fmt.Sprintf("<@%s> joined <#%s>.", vs.UserID, vs.ChannelID), ui.ColorGraphite))
-			} else if vs.BeforeUpdate != nil && vs.ChannelID == "" {
-				_, _ = ui.SendV2ChannelMessage(s.Token, g.VCLogChannel, ui.BuildStatusCardV2(ui.E("dw_off")+" Voice Left", fmt.Sprintf("<@%s> left <#%s>.", vs.UserID, vs.BeforeUpdate.ChannelID), ui.ColorGraphite))
-			}
-		}
-
 		if vs.ChannelID != "" && vs.ChannelID == g.TempVCTrigger {
 			if user, err := s.User(vs.UserID); err == nil {
 				ch, err := s.GuildChannelCreateComplex(vs.GuildID, discordgo.GuildChannelCreateData{
-					Name:     "VC • " + user.Username,
+					Name:     "🔊 " + user.Username + "'s VC",
 					Type:     discordgo.ChannelTypeGuildVoice,
 					ParentID: g.TempVCCategory,
 				})
@@ -240,14 +216,11 @@ func (b *DarkwallBot) registerHandlers() {
 		}
 
 		if vs.SelfDeaf && g.AFKChannel != "" && vs.ChannelID != "" && vs.ChannelID != g.AFKChannel {
-			if user, err := s.User(vs.UserID); err == nil && !user.Bot {
-				_ = s.GuildMemberMove(vs.GuildID, vs.UserID, &g.AFKChannel)
-			}
+			_ = s.GuildMemberMove(vs.GuildID, vs.UserID, &g.AFKChannel)
 		}
 	})
 
 	s.AddHandler(func(s *discordgo.Session, c *discordgo.ChannelDelete) {
-		b.Sec.ClearTicketByChannel(c.ID)
 		executor := fetchLatestAuditExecutor(s, c.GuildID, discordgo.AuditLogActionChannelDelete)
 		b.Sec.TrackNukeAction(s, c.GuildID, executor, "CHANNEL_DELETE", func() {
 			_, _ = s.GuildChannelCreateComplex(c.GuildID, discordgo.GuildChannelCreateData{
@@ -262,10 +235,6 @@ func (b *DarkwallBot) registerHandlers() {
 	})
 
 	s.AddHandler(func(s *discordgo.Session, ban *discordgo.GuildBanAdd) {
-		g := b.Store.GetGuild(ban.GuildID)
-		if g.BanLogChannel != "" {
-			_, _ = ui.SendV2ChannelMessage(s.Token, g.BanLogChannel, ui.BuildStatusCardV2(ui.E("dw_block")+" Member Banned", fmt.Sprintf("**User:** %s (`%s`)", ban.User.Username, ban.User.ID), ui.ColorAlertRed))
-		}
 		executor := fetchLatestAuditExecutor(s, ban.GuildID, discordgo.AuditLogActionMemberBanAdd)
 		b.Sec.TrackNukeAction(s, ban.GuildID, executor, "MASS_BAN_ATTEMPT", func() {
 			_ = s.GuildBanDelete(ban.GuildID, ban.User.ID)
@@ -278,24 +247,6 @@ func (b *DarkwallBot) registerHandlers() {
 			return
 		}
 		executor := fetchLatestAuditExecutor(s, wh.GuildID, discordgo.AuditLogActionWebhookCreate)
-		if hooks, err := s.ChannelWebhooks(wh.ChannelID); err == nil {
-			for _, h := range hooks {
-				allowed := false
-				for _, id := range g.AllowedWebhooks {
-					if id == h.ID {
-						allowed = true
-						break
-					}
-				}
-				if !allowed && (h.User == nil || h.User.ID != s.State.User.ID) {
-					_ = s.WebhookDelete(h.ID)
-					if executor != "" && executor != b.Cfg.BotOwnerID {
-						until := time.Now().Add(time.Duration(g.WebhookTimeoutMin) * time.Minute)
-						_ = s.GuildMemberTimeout(wh.GuildID, executor, &until)
-					}
-				}
-			}
-		}
 		b.Sec.TrackNukeAction(s, wh.GuildID, executor, "WEBHOOK_CREATE", nil)
 	})
 }
@@ -306,19 +257,4 @@ func fetchLatestAuditExecutor(s *discordgo.Session, guildID string, actionType d
 		return ""
 	}
 	return logs.AuditLogEntries[0].UserID
-}
-
-func (b *DarkwallBot) startChannelStatusUpdater() {
-	for {
-		time.Sleep(60 * time.Second)
-		for _, guild := range b.Session.State.Guilds {
-			gc := b.Store.GetGuild(guild.ID)
-			if gc.ChannelStatusChannel == "" || gc.ChannelStatusMsgID == "" {
-				continue
-			}
-			_, planTier := b.Store.IsGuildLicensed(guild.ID, guild.OwnerID, b.Cfg.BotOwnerID)
-			board := commands.BuildGuildStatusBoard(b.Session, gc, planTier)
-			_ = ui.EditV2ChannelMessage(b.Session.Token, gc.ChannelStatusChannel, gc.ChannelStatusMsgID, board)
-		}
-	}
 }
