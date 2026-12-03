@@ -442,6 +442,11 @@ func handleComponent(s *discordgo.Session, i *discordgo.InteractionCreate, store
 	cid := i.MessageComponentData().CustomID
 	userID := getUserID(i)
 
+	if cid == "welcome_dashboard_soon" || cid == "welcome_support_soon" {
+		respondV2(s, i, false, true, ui.BuildStatusCardV2(ui.E("dw_clock")+" Coming Soon", "This feature is not available yet. Please check back later.", ui.ColorGraphite))
+		return
+	}
+
 	if cid == "help_menu_select" {
 		vals := i.MessageComponentData().Values
 		if len(vals) > 0 {

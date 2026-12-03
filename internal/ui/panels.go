@@ -698,7 +698,15 @@ func orNotSet(v string) string {
 // BuildBotAddedV2 is the first-run confirmation sent to a server owner.
 func BuildBotAddedV2(guildName, botName, botOwnerID string) []interface{} {
 	body := fmt.Sprintf("## %s Thank you for adding %s\nI'm now connected to **%s**. Thanks for trusting me with your server's security.\n\n**One quick step:** move my role to the top of your server role list so I can manage roles and members below it.\n\n**How to do it**\n1. Open **Server Settings → Roles**\n2. Move **%s** above the roles you want me to manage\n3. Press **Save Changes**\n\n**Need help?** Contact <@%s> or use `/help` in your server.", E("dw_shield"), botName, guildName, botName, botOwnerID)
-	return []interface{}{Container(ColorGraphite, Text(HeaderLine("SECURITY")), Text(body))}
+	return []interface{}{Container(ColorGraphite,
+		Text(HeaderLine("SECURITY")),
+		Text(body),
+		Sep(true),
+		Row(
+			Btn("Dashboard", "welcome_dashboard_soon", BtnSecondary, "dw_link"),
+			Btn("Support Server", "welcome_support_soon", BtnSecondary, "dw_shield"),
+		),
+	)}
 }
 
 // BuildOwnerGuildNoticeV2 is the private audit notification sent to the bot owner.
