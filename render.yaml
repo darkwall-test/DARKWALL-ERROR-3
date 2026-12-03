@@ -9,13 +9,5 @@ services:
         sync: false
       - key: BOT_OWNER_ID
         sync: false
-      - key: BOT_INVITE_URL
-        sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: AI_API_KEY
-        sync: false
-      - key: PAYMENT_UPI_ID
-        sync: false
-      - key: PAYMENT_PAYPAL
-        sync: false
+      - key: PORT
+        value: 8080

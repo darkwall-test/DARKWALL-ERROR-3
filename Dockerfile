@@ -1,16 +1,16 @@
-FROM golang:1.22-alpine AS builder
+FROM node:22-alpine AS build
 WORKDIR /app
-RUN apk add --no-cache ca-certificates
-COPY go.mod ./
-RUN go mod download
-COPY . .
-# Generate/verify dependency checksums inside the build environment before compiling.
-RUN go mod tidy && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o darkwall ./cmd/bot
+COPY package*.json ./
+RUN npm install --include=dev
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
 
-FROM alpine:3.20
+FROM node:22-alpine
 WORKDIR /app
-RUN apk add --no-cache ca-certificates tzdata
-COPY --from=builder /app/darkwall .
-COPY --from=builder /app/assets ./assets
+ENV NODE_ENV=production
+COPY package*.json ./
+RUN npm install --omit=dev && npm cache clean --force
+COPY --from=build /app/dist ./dist
 EXPOSE 8080
-CMD ["./darkwall"]
+CMD ["npm", "start"]
